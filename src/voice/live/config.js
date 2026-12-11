@@ -2,6 +2,8 @@
 export const LIVE = {
   enabled: true,
   model: 'gemini-3.8-live',
+  // Tried in turn only if Google says the model above isn't offered.
+  fallbackModels: ['gemini-3.1-flash-live-preview', 'gemini-2.5-flash-native-audio-preview-12-2025'],
   // reCAPTCHA Enterprise site key for Firebase App Check (App Check is enforced for AI Logic),
   // so only this app can use the free Gemini allowance. Site keys are public by design.
   recaptchaSiteKey: '6LeNfUUuAAAAAGDOep1XZ7PkxtYBa56wOAsuCzZM',

@@ -34,8 +34,44 @@ export async function startLive({ audioCtx, systemInstruction, opening, handlers
   else {
     await ensureAppCheck();
     const ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
+    watchCloses();
+    let lastErr = null;
+    for (const name of [LIVE.model, ...LIVE.fallbackModels]) {
+      lastClose = '';
+      try { session = await connectModel(ai, name, systemInstruction); lastErr = null; break; } catch (e) {
+        // Google says why it closed the line; keep it, and try the next model only if this one isn't offered.
+        lastErr = new Error(`${e?.message || e}${lastClose ? ` Reason: ${lastClose}` : ''}`);
+        if (!/model|not found|not supported|unsupported|404/i.test(lastClose)) break;
+      }
+    }
+    if (lastErr) throw lastErr;
+  }
+  return run(session, { audioCtx, opening, handlers, fake });
+}
+
+let lastClose = '';
+let watching = false;
+function watchCloses() {
+  if (watching || typeof WebSocket === 'undefined') return;
+  watching = true;
+  const Native = window.WebSocket;
+  window.WebSocket = class extends Native {
+    constructor(...a) {
+      super(...a);
+      let first = true;
+      this.addEventListener('message', async (e) => {
+        if (!first) return; first = false;
+        const text = typeof e.data === 'string' ? e.data : await e.data?.text?.().catch(() => '');
+        if (text && !text.includes('setupComplete')) lastClose = `message ${String(text).slice(0, 300)}`;
+      });
+      this.addEventListener('close', (e) => { if (!lastClose && e.reason !== 'Handshake failure' && (e.reason || e.code !== 1000)) lastClose = `${e.code}${e.reason ? ` ${e.reason}` : ''}`; });
+    }
+  };
+}
+
+function connectModel(ai, modelName, systemInstruction) {
     const model = getLiveGenerativeModel(ai, {
-      model: LIVE.model,
+      model: modelName,
       systemInstruction,
       tools: [{ functionDeclarations: DECLARATIONS }],
       generationConfig: {
@@ -45,9 +81,11 @@ export async function startLive({ audioCtx, systemInstruction, opening, handlers
         outputAudioTranscription: {},
       },
     });
-    session = await model.connect();
-  }
+    return model.connect();
+}
 
+async function run(session, { audioCtx, opening, handlers, fake }) {
+  const { onState, onText, onTool, onLevel, onError } = handlers;
   let closed = false; let userTurn = ''; let modelTurn = ''; let dropAudio = false;
   const audio = fake?.audio ? fake.audio({ onPlaying }) : await openAudio(audioCtx, {
     onChunk: (chunk) => { if (!closed) session.sendAudioRealtime(chunk).catch(() => {}); },
