@@ -430,3 +430,12 @@ export const GUEST_FIELDS = [
   { k: 'gift', label: 'Gift received', type: 'check' },
   { k: 'thanked', label: 'Thank you sent', type: 'check' },
 ];
+
+// ── Hiding (nothing is deleted: only these flags change) ──────
+// data.prefs.hidden = { sections: { [sectionId]: true }, blocks: { ['sectionId:blockId']: true } }
+export const blockId = (b) => b.k || b.type;
+export const blockTitle = (b) => b.title || ({ aesthetic: 'Your aesthetic', seating: 'Seating chart', budget: 'Budget', guests: 'Guest list' }[b.type] || b.type);
+export const hiddenOf = (data) => ({ sections: data?.prefs?.hidden?.sections || {}, blocks: data?.prefs?.hidden?.blocks || {} });
+export const isSectionHidden = (data, id) => !!hiddenOf(data).sections[id];
+export const isBlockHidden = (data, secId, b) => !!hiddenOf(data).blocks[`${secId}:${blockId(b)}`];
+export const visibleSections = (data) => SECTIONS.filter((s) => !isSectionHidden(data, s.id));

@@ -5,7 +5,7 @@ import { listAllPlanners } from '../lib/store.js';
 import { Logo } from '../components/Logo.jsx';
 import { guestStats } from '../components/Guests.jsx';
 import { sectionProgress } from './Planner.jsx';
-import { SECTIONS } from '../sections.js';
+import { SECTIONS, visibleSections } from '../sections.js';
 
 // Studio view for Rezia & Jamal: every couple at a glance.
 // Loads once when opened (1 read per couple), with a manual refresh.
@@ -46,7 +46,8 @@ export default function Studio() {
               <tbody>
                 {rows.map((p) => {
                   const data = p.data || {};
-                  const prog = SECTIONS.reduce((a, s) => a + sectionProgress(s, data), 0) / SECTIONS.length;
+                  const vis = visibleSections(data);
+                  const prog = vis.reduce((a, s) => a + sectionProgress(s, data), 0) / (vis.length || 1);
                   const g = guestStats(data.guests?.list);
                   const photo = sectionProgress(SECTIONS.find((s) => s.id === 'photo'), data);
                   return (

@@ -103,6 +103,9 @@ export function Block({ title, children, actions, hint, id, summary, fixed, sub 
           <div className="block-actions" onClick={(e) => e.stopPropagation()}>
             {collapsible && !open && summary ? <span className="pill">{summary}</span> : null}
             {(!collapsible || open) && actions}
+            {collapsible && open && ctx?.onHide && !sub && (
+              <button type="button" className="link-btn hide-btn" onClick={() => ctx.onHide()} title="Hide this part. Nothing is deleted; bring it back at the bottom of the section or in Customize.">Hide</button>
+            )}
           </div>
         </header>
       )}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { SECTIONS } from '../sections.js';
+import { SECTIONS, isBlockHidden, visibleSections } from '../sections.js';
 import { seedChecklist } from '../components/blocks.jsx';
 import { IconBtn, uid, useIsMobile } from '../components/inputs.jsx';
 
@@ -23,7 +23,9 @@ export default function Board({ planner, pid, update, t, progressOf }) {
   const data = planner.data || {};
   const mobile = useIsMobile();
   const [mode, setMode] = useState('tasks');
-  const [src, setSrc] = useState(SOURCES[0].id);
+  const sources = SOURCES.filter((x) => visibleSections(data).some((v) => v.id === x.section) && !isBlockHidden(data, x.section, x.block));
+  const [srcPick, setSrc] = useState(SOURCES[0].id);
+  const src = sources.some((x) => x.id === srcPick) ? srcPick : sources[0]?.id;
   // Start on the timeframe the couple is in now, so the board isn't overwhelming.
   const [group, setGroup] = useState(() => {
     const d = planner.weddingDate ? (new Date(`${planner.weddingDate}T12:00`) - new Date()) / (30.4 * 86400000) : null;
@@ -37,14 +39,14 @@ export default function Board({ planner, pid, update, t, progressOf }) {
   const [mobileCol, setMobileCol] = useState('todo');
   const [newText, setNewText] = useState('');
 
-  const source = SOURCES.find((s) => s.id === src);
+  const source = SOURCES.find((s) => s.id === src) || SOURCES[0];
   const items = data[source.section]?.[source.key] ?? seedChecklist(source.block, t);
   const groups = useMemo(() => [...new Set(items.map((i) => i.g))], [items]);
   const setItems = (next) => update(source.section, source.key, next);
   const shownItems = items.filter((i) => group === 'All' || i.g === group);
 
   const stages = data.board?.stages || {};
-  const sectionCards = SECTIONS.map((s) => ({ ...s, p: progressOf(s), stage: sectionStage(stages, s.id, progressOf(s)) }));
+  const sectionCards = visibleSections(data).map((s) => ({ ...s, p: progressOf(s), stage: sectionStage(stages, s.id, progressOf(s)) }));
 
   const moveTask = (id, stage) => { setItems(items.map((i) => (i.id === id ? withStage(i, stage) : i))); setPicked(null); };
   const moveSection = (id, stage) => { update('board', 'stages', { ...stages, [id]: stage }); setPicked(null); };
@@ -117,7 +119,7 @@ export default function Board({ planner, pid, update, t, progressOf }) {
         {mode === 'tasks' && (
           <>
             <select className="in" value={src} onChange={(e) => { setSrc(e.target.value); setGroup('All'); }} aria-label="Which list">
-              {SOURCES.map((s) => <option key={s.id} value={s.id}>{t(s.block.title)}</option>)}
+              {sources.map((s) => <option key={s.id} value={s.id}>{t(s.block.title)}</option>)}
             </select>
             <select className="in" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Timeframe">
               <option value="All">All timeframes</option>

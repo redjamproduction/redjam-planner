@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
 import { deletePlanner, usePlanner } from '../lib/store.js';
-import { SECTIONS } from '../sections.js';
+import { SECTIONS, blockId, blockTitle, hiddenOf, isBlockHidden, visibleSections } from '../sections.js';
 import { Logo } from '../components/Logo.jsx';
 import { ChecklistBlock, CompareBlock, FieldsBlock, ListBlock, NotesBlock, PaletteBlock } from '../components/blocks.jsx';
 import { GuestsBlock, guestStats } from '../components/Guests.jsx';
@@ -30,7 +30,7 @@ const isFilled = (v) => {
 };
 
 export function sectionProgress(section, data = {}) {
-  const blocks = section.blocks.filter((b) => b.type !== 'moodboard' && b.type !== 'aesthetic');
+  const blocks = section.blocks.filter((b) => b.type !== 'moodboard' && b.type !== 'aesthetic' && !isBlockHidden(data, section.id, b));
   if (!blocks.length) return 0;
   let score = 0;
   for (const b of blocks) {
@@ -68,6 +68,15 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
 
   const section = SECTIONS.find((s) => s.id === sectionId);
   const data = planner.data || {};
+  const hidden = hiddenOf(data);
+  const shownSections = visibleSections(data);
+  const hiddenCount = SECTIONS.length - shownSections.length;
+  const setHidden = (kind, key, on) => {
+    const next = { sections: { ...hidden.sections }, blocks: { ...hidden.blocks } };
+    if (on) next[kind][key] = true; else delete next[kind][key];
+    update('prefs', 'hidden', next);
+  };
+  const ctxHide = { hidden, setHidden, showAll: () => update('prefs', 'hidden', { sections: {}, blocks: {} }) };
 
   return (
     <div className="app">
@@ -79,7 +88,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
         </a>
         <a className={`board-link ${sectionId === 'board' ? 'active' : ''}`} href={`#/p/${pid}/board`}>▦ Planning board</a>
         <nav>
-          {SECTIONS.map((s) => {
+          {shownSections.map((s) => {
             const p = sectionProgress(s, data);
             return (
               <a key={s.id} href={`#/p/${pid}/${s.id}`} className={s.id === sectionId ? 'active' : ''}>
@@ -91,6 +100,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
           })}
         </nav>
         <div className="side-foot">
+          <a href={`#/p/${pid}/customize`} className={sectionId === 'customize' ? 'active' : ''}>Customize sections{hiddenCount ? ` (${hiddenCount} hidden)` : ''}</a>
           <a href={`#/p/${pid}/settings`} className={sectionId === 'settings' ? 'active' : ''}>Settings &amp; sharing</a>
           {isStudio && <a href="#/studio">Studio view</a>}
           <button type="button" className="link-btn" onClick={async () => { await flush(); signOut(auth); }}>Sign out</button>
@@ -107,21 +117,33 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
 
         {sectionId === 'home' && <Dashboard planner={planner} pid={pid} t={t} />}
         {sectionId === 'board' && <Board planner={planner} pid={pid} update={update} t={t} progressOf={(s) => sectionProgress(s, data)} />}
+        {sectionId === 'customize' && <Customize pid={pid} t={t} {...ctxHide} />}
         {sectionId === 'settings' && <Settings planner={planner} pid={pid} updateMeta={updateMeta} user={user} />}
         <TabBar pid={pid} sectionId={sectionId} openMenu={() => setNavOpen(true)} />
         {section && (
           <main className="section" key={section.id}>
             <div className="section-head">
-              <p className="eyebrow">Section {section.kicker}</p>
+              <div className="section-head-top">
+                <p className="eyebrow">Section {section.kicker}</p>
+                {!hidden.sections[section.id] && <button type="button" className="link-btn" onClick={() => { setHidden('sections', section.id, true); go(`/p/${pid}`); }} title="Hide this section from your planner. Nothing is deleted.">Hide section</button>}
+              </div>
               <h1>{section.title}</h1>
               <p className="lede">{section.intro}</p>
             </div>
-            <SectionJump section={section} t={t} />
+            {hidden.sections[section.id] && (
+              <div className="hidden-banner">
+                <span>This section is hidden from your planner. Everything in it is kept.</span>
+                <button type="button" className="btn ghost" onClick={() => setHidden('sections', section.id, false)}>Show it again</button>
+              </div>
+            )}
+            <SectionJump section={section} t={t} data={data} />
             {section.blocks.map((b, i) => {
+              if (isBlockHidden(data, section.id, b)) return null;
               const [s, k] = storeOf(section, b);
               const props = { block: b, t, value: data[s]?.[k], onChange: (v) => update(s, k, v) };
               const key = `${b.type}-${k || i}`;
-              return <BlockCtx.Provider key={key} value={{ sectionId: section.id, index: i }}>{(() => { switch (b.type) {
+              const hideKey = `${section.id}:${blockId(b)}`;
+              return <BlockCtx.Provider key={key} value={{ sectionId: section.id, index: i, onHide: () => setHidden('blocks', hideKey, true) }}>{(() => { switch (b.type) {
                 case 'fields': return <FieldsBlock key={key} {...props} />;
                 case 'notes': return <NotesBlock key={key} {...props} />;
                 case 'list': return <ListBlock key={key} {...props} />;
@@ -136,7 +158,8 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
                 default: return null;
               } })()}</BlockCtx.Provider>;
             })}
-            <SectionPager pid={pid} id={section.id} />
+            <HiddenParts section={section} data={data} t={t} setHidden={setHidden} />
+            <SectionPager pid={pid} id={section.id} list={shownSections} />
           </main>
         )}
       </div>
@@ -144,8 +167,79 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
   );
 }
 
-function SectionJump({ section, t }) {
-  const titled = section.blocks.map((b, i) => ({ i, title: b.title || (b.type === 'aesthetic' ? 'Your aesthetic' : b.type === 'seating' ? 'Seating chart' : b.type === 'budget' ? 'Budget' : '') })).filter((b) => b.title);
+function HiddenParts({ section, data, t, setHidden }) {
+  const parts = section.blocks.filter((b) => isBlockHidden(data, section.id, b));
+  if (!parts.length) return null;
+  return (
+    <div className="hidden-parts">
+      <span className="lbl">Hidden here ({parts.length})</span>
+      {parts.map((b) => (
+        <button type="button" key={blockId(b)} className="hidden-chip" onClick={() => setHidden('blocks', `${section.id}:${blockId(b)}`, false)} title="Show this again">
+          {t(blockTitle(b))} <span>Show</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Customize({ pid, t, hidden, setHidden, showAll }) {
+  const [open, setOpen] = useState(null);
+  const anyHidden = Object.keys(hidden.sections).length + Object.keys(hidden.blocks).length;
+  return (
+    <main className="section">
+      <div className="section-head">
+        <p className="eyebrow">Your planner, your way</p>
+        <h1>Customize sections</h1>
+        <p className="lede">Hide anything you won’t need, so your planner only shows what matters to you. Nothing is deleted: switch it back on any time and everything you wrote is still there.</p>
+      </div>
+      {anyHidden > 0 && (
+        <div className="row-btns" style={{ marginTop: '-1rem', marginBottom: '1.2rem' }}>
+          <button type="button" className="btn ghost" onClick={showAll}>Show everything again</button>
+        </div>
+      )}
+      <ul className="customize">
+        {SECTIONS.map((s) => {
+          const secHidden = !!hidden.sections[s.id];
+          const parts = s.blocks.filter((b) => b.title || ['aesthetic', 'seating', 'guests'].includes(b.type));
+          const partsHidden = parts.filter((b) => hidden.blocks[`${s.id}:${blockId(b)}`]).length;
+          return (
+            <li key={s.id} className={secHidden ? 'off' : ''}>
+              <div className="cz-row">
+                <label className="switch">
+                  <input type="checkbox" checked={!secHidden} onChange={(e) => setHidden('sections', s.id, !e.target.checked)} />
+                  <span />
+                </label>
+                <span className="num">{s.kicker}</span>
+                <a className="cz-title" href={`#/p/${pid}/${s.id}`}>{s.title}</a>
+                <span className="muted small">{secHidden ? 'Hidden' : partsHidden ? `${partsHidden} part${partsHidden > 1 ? 's' : ''} hidden` : ''}</span>
+                {parts.length > 1 && <button type="button" className="link-btn" onClick={() => setOpen(open === s.id ? null : s.id)}>{open === s.id ? 'Done' : 'Parts'}</button>}
+              </div>
+              {open === s.id && (
+                <ul className="cz-parts">
+                  {parts.map((b) => {
+                    const k = `${s.id}:${blockId(b)}`;
+                    return (
+                      <li key={k}>
+                        <label className="switch small">
+                          <input type="checkbox" checked={!hidden.blocks[k]} disabled={secHidden} onChange={(e) => setHidden('blocks', k, !e.target.checked)} />
+                          <span />
+                        </label>
+                        <span>{t(blockTitle(b))}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </main>
+  );
+}
+
+function SectionJump({ section, t, data }) {
+  const titled = section.blocks.map((b, i) => ({ i, b, title: b.title || (b.type === 'aesthetic' ? 'Your aesthetic' : b.type === 'seating' ? 'Seating chart' : b.type === 'budget' ? 'Budget' : '') })).filter((x) => x.title && !isBlockHidden(data, section.id, x.b));
   if (titled.length < 3) return null;
   const go = (i) => {
     openBus.dispatchEvent(new CustomEvent('set', { detail: { ids: [`${section.id}:${i}`], open: true } }));
@@ -180,9 +274,9 @@ function TabBar({ pid, sectionId, openMenu }) {
   );
 }
 
-function SectionPager({ pid, id }) {
-  const i = SECTIONS.findIndex((s) => s.id === id);
-  const prev = SECTIONS[i - 1]; const next = SECTIONS[i + 1];
+function SectionPager({ pid, id, list = SECTIONS }) {
+  const i = list.findIndex((s) => s.id === id);
+  const prev = i >= 0 ? list[i - 1] : null; const next = i >= 0 ? list[i + 1] : null;
   return (
     <nav className="pager">
       {prev ? <a href={`#/p/${pid}/${prev.id}`}>← {prev.title}</a> : <a href={`#/p/${pid}`}>← Overview</a>}
@@ -254,9 +348,9 @@ function Dashboard({ planner, pid, t }) {
         </Block>
       </div>
 
-      <h2 className="sec-title">Your planner <a className="link-btn" href={`#/p/${pid}/board`}>Open board view</a></h2>
+      <h2 className="sec-title">Your planner <span className="sec-links"><a className="link-btn" href={`#/p/${pid}/customize`}>Customize{SECTIONS.length - visibleSections(data).length ? ` (${SECTIONS.length - visibleSections(data).length} hidden)` : ''}</a><a className="link-btn" href={`#/p/${pid}/board`}>Board view</a></span></h2>
       <div className="section-grid">
-        {SECTIONS.map((s) => {
+        {visibleSections(data).map((s) => {
           const p = sectionProgress(s, data);
           return (
             <a key={s.id} href={`#/p/${pid}/${s.id}`} className="section-card">
