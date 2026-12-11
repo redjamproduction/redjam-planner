@@ -9,7 +9,9 @@ import { GuestsBlock, guestStats } from '../components/Guests.jsx';
 import { BudgetBlock, budgetTotals } from '../components/Budget.jsx';
 import { SeatingBlock } from '../components/Seating.jsx';
 import { MoodboardBlock } from '../components/Moodboard.jsx';
-import { Block, money } from '../components/inputs.jsx';
+import { Block, BlockCtx, money, openBus, useIsMobile } from '../components/inputs.jsx';
+import { AestheticBlock } from '../components/Aesthetic.jsx';
+import Board from './Board.jsx';
 import { go } from '../lib/route.js';
 
 // Where each block's data lives: data[section][key].
@@ -28,7 +30,7 @@ const isFilled = (v) => {
 };
 
 export function sectionProgress(section, data = {}) {
-  const blocks = section.blocks.filter((b) => b.type !== 'moodboard');
+  const blocks = section.blocks.filter((b) => b.type !== 'moodboard' && b.type !== 'aesthetic');
   if (!blocks.length) return 0;
   let score = 0;
   for (const b of blocks) {
@@ -75,6 +77,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
           <span className="names">{planner.nameA} &amp; {planner.nameB}</span>
           <span className="muted">{planner.weddingDate ? new Date(`${planner.weddingDate}T12:00`).toLocaleDateString(undefined, { dateStyle: 'long' }) : 'Overview'}</span>
         </a>
+        <a className={`board-link ${sectionId === 'board' ? 'active' : ''}`} href={`#/p/${pid}/board`}>▦ Planning board</a>
         <nav>
           {SECTIONS.map((s) => {
             const p = sectionProgress(s, data);
@@ -103,7 +106,9 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
         </header>
 
         {sectionId === 'home' && <Dashboard planner={planner} pid={pid} t={t} />}
+        {sectionId === 'board' && <Board planner={planner} pid={pid} update={update} t={t} progressOf={(s) => sectionProgress(s, data)} />}
         {sectionId === 'settings' && <Settings planner={planner} pid={pid} updateMeta={updateMeta} user={user} />}
+        <TabBar pid={pid} sectionId={sectionId} openMenu={() => setNavOpen(true)} />
         {section && (
           <main className="section" key={section.id}>
             <div className="section-head">
@@ -111,11 +116,12 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
               <h1>{section.title}</h1>
               <p className="lede">{section.intro}</p>
             </div>
+            <SectionJump section={section} t={t} />
             {section.blocks.map((b, i) => {
               const [s, k] = storeOf(section, b);
               const props = { block: b, t, value: data[s]?.[k], onChange: (v) => update(s, k, v) };
               const key = `${b.type}-${k || i}`;
-              switch (b.type) {
+              return <BlockCtx.Provider key={key} value={{ sectionId: section.id, index: i }}>{(() => { switch (b.type) {
                 case 'fields': return <FieldsBlock key={key} {...props} />;
                 case 'notes': return <NotesBlock key={key} {...props} />;
                 case 'list': return <ListBlock key={key} {...props} />;
@@ -126,14 +132,51 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
                 case 'budget': return <BudgetBlock key={key} {...props} />;
                 case 'seating': return <SeatingBlock key={key} {...props} guests={data.guests?.list} />;
                 case 'moodboard': return <MoodboardBlock key={key} {...props} pid={pid} />;
+                case 'aesthetic': return <AestheticBlock key={key} pid={pid} data={data.inspiration} update={update} />;
                 default: return null;
-              }
+              } })()}</BlockCtx.Provider>;
             })}
             <SectionPager pid={pid} id={section.id} />
           </main>
         )}
       </div>
     </div>
+  );
+}
+
+function SectionJump({ section, t }) {
+  const titled = section.blocks.map((b, i) => ({ i, title: b.title || (b.type === 'aesthetic' ? 'Your aesthetic' : b.type === 'seating' ? 'Seating chart' : b.type === 'budget' ? 'Budget' : '') })).filter((b) => b.title);
+  if (titled.length < 3) return null;
+  const go = (i) => {
+    openBus.dispatchEvent(new CustomEvent('set', { detail: { ids: [`${section.id}:${i}`], open: true } }));
+    setTimeout(() => document.getElementById(`b-${section.id}-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+  };
+  return (
+    <div className="jump">
+      <div className="jump-chips">
+        {titled.map((b) => <button type="button" key={b.i} onClick={() => go(b.i)}>{t(b.title)}</button>)}
+      </div>
+      <div className="jump-all">
+        <button type="button" className="link-btn" onClick={() => openBus.dispatchEvent(new CustomEvent('set', { detail: { ids: titled.map((b) => `${section.id}:${b.i}`), open: true } }))}>Open all</button>
+        <button type="button" className="link-btn" onClick={() => openBus.dispatchEvent(new CustomEvent('set', { detail: { ids: titled.map((b) => `${section.id}:${b.i}`), open: false } }))}>Close all</button>
+      </div>
+    </div>
+  );
+}
+
+function TabBar({ pid, sectionId, openMenu }) {
+  const mobile = useIsMobile();
+  if (!mobile) return null;
+  const tabs = [
+    ['home', 'Home', '⌂'], ['board', 'Board', '▦'], ['overview', 'Checklist', '✓'], ['guests', 'Guests', '♡'],
+  ];
+  return (
+    <nav className="tabbar">
+      {tabs.map(([id, label, icon]) => (
+        <a key={id} href={id === 'home' ? `#/p/${pid}` : `#/p/${pid}/${id}`} className={sectionId === id ? 'on' : ''}><span>{icon}</span>{label}</a>
+      ))}
+      <button type="button" onClick={openMenu}><span>☰</span>All</button>
+    </nav>
   );
 }
 
@@ -211,7 +254,7 @@ function Dashboard({ planner, pid, t }) {
         </Block>
       </div>
 
-      <h2 className="sec-title">Your planner</h2>
+      <h2 className="sec-title">Your planner <a className="link-btn" href={`#/p/${pid}/board`}>Open board view</a></h2>
       <div className="section-grid">
         {SECTIONS.map((s) => {
           const p = sectionProgress(s, data);

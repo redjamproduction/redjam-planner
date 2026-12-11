@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Block, Field, IconBtn, uid } from './inputs.jsx';
+import { Block, Field, IconBtn, MobileRows, uid, useIsMobile } from './inputs.jsx';
 import { GUEST_FIELDS } from '../sections.js';
 
 const RSVP_COLS = ['name', 'invited', 'rsvp', 'meal', 'dietary', 'gift', 'thanked'];
@@ -25,6 +25,7 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
   const [filter, setFilter] = useState('All');
   const [quick, setQuick] = useState('');
   const [bulk, setBulk] = useState(false);
+  const mobile = useIsMobile();
   const cols = block.view === 'rsvp' ? GUEST_FIELDS.filter((c) => RSVP_COLS.includes(c.k)) : GUEST_FIELDS;
   const stats = guestStats(list);
 
@@ -49,6 +50,7 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
   return (
     <Block
       title={t(block.title)}
+      summary={`${stats.total} guests · ${stats.attending} attending`}
       actions={<button type="button" className="link-btn" onClick={exportCsv} disabled={!list.length}>Download CSV</button>}
       hint={block.view === 'rsvp' ? 'This is the same guest list as the Guests section, showing invites, RSVPs and thank yous.' : null}
     >
@@ -66,6 +68,12 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
           ))}
         </div>
       </div>
+      {mobile ? (
+        <MobileRows
+          rows={shown.map(({ g }) => ({ ...g, rsvp: g.rsvp || 'Pending' }))} cols={cols} t={t} inline={['rsvp']} placeholder="Unnamed guest"
+          onEdit={(i, k, v) => edit(shown[i].i, k, v)} onDelete={(i) => onChange(list.filter((_, j) => j !== shown[i].i))}
+        />
+      ) : (
       <div className="table-wrap">
         <table className="grid guests">
           <thead><tr>{cols.map((c) => <th key={c.k} className={`col-${c.type || 'text'}`}>{t(c.label)}</th>)}<th className="col-tools" /></tr></thead>
@@ -84,6 +92,7 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
           </tbody>
         </table>
       </div>
+      )}
       {bulk ? (
         <div className="bulk">
           <textarea className="in" rows={6} placeholder={'Paste names, one per line\nAunt Mary\nUncle Joe'} value={quick} onChange={(e) => setQuick(e.target.value)} />

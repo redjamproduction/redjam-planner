@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Block, IconBtn } from './inputs.jsx';
 import { addImage, compressImage, loadImages, MAX_IMAGES, removeImage, updateImage } from '../lib/store.js';
+import { colorName, paletteFromImage } from '../lib/colors.js';
+
+function Swatches({ src }) {
+  const [pal, setPal] = useState(null);
+  useEffect(() => { let on = true; paletteFromImage(src, 5).then((p) => on && setPal(p)); return () => { on = false; }; }, [src]);
+  if (!pal?.length) return null;
+  return <div className="img-sw">{pal.map((c, i) => <span key={i} style={{ background: c.hex, flexGrow: c.weight }} title={`${colorName(c.hex)} ${c.hex}`} />)}</div>;
+}
 
 export function MoodboardBlock({ block, pid, t }) {
   const [all, setAll] = useState(null);
@@ -8,12 +16,27 @@ export function MoodboardBlock({ block, pid, t }) {
   const [err, setErr] = useState('');
   const [tag, setTag] = useState('All');
   const [view, setView] = useState(null);
+  const [link, setLink] = useState('');
   const fileRef = useRef(null);
 
   useEffect(() => { let on = true; loadImages(pid).then((l) => on && setAll(l)).catch((e) => on && setErr(e.message)); return () => { on = false; }; }, [pid]);
 
   const images = (all || []).filter((i) => i.board === block.board);
   const shown = tag === 'All' ? images : images.filter((i) => i.tag === tag);
+
+  const addLink = async (e) => {
+    e.preventDefault();
+    const url = link.trim(); if (!url) return;
+    setErr('');
+    if ((all?.length || 0) >= MAX_IMAGES) { setErr(`You've reached ${MAX_IMAGES} images across your boards.`); return; }
+    setBusy('Adding from link…');
+    try {
+      const img = await compressImage(url);
+      setAll(await addImage(pid, { ...img, board: block.board, caption: '', tag: tag !== 'All' ? tag : '' }));
+      setLink('');
+    } catch (x) { setErr(x.message); }
+    setBusy('');
+  };
 
   const upload = async (files) => {
     setErr('');
@@ -32,6 +55,7 @@ export function MoodboardBlock({ block, pid, t }) {
   return (
     <Block
       title={t(block.title)}
+      summary={`${images.length} photos`}
       actions={<span className="pill">{(all?.length || 0)} / {MAX_IMAGES} photos</span>}
       hint="Photos are resized on your device before saving, so screenshots and phone photos are perfect."
     >
@@ -49,6 +73,7 @@ export function MoodboardBlock({ block, pid, t }) {
         {shown.map((img) => (
           <figure key={img.id}>
             <img src={img.src} alt={img.caption || 'Inspiration'} loading="lazy" onClick={() => setView(img)} />
+            {block.colors && <Swatches src={img.src} />}
             <figcaption>
               <input
                 className="in bare compact" placeholder="Caption" defaultValue={img.caption}
@@ -69,6 +94,10 @@ export function MoodboardBlock({ block, pid, t }) {
         </button>
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
       </div>
+      <form className="quick-add row link-add" onSubmit={addLink}>
+        <input className="in" type="url" placeholder="…or paste an image link" value={link} onChange={(e) => setLink(e.target.value)} />
+        <button type="submit" className="btn ghost" disabled={!!busy || !link}>Add</button>
+      </form>
       {err && <p className="error">{err}</p>}
       {view && (
         <div className="lightbox" onClick={() => setView(null)} role="dialog">

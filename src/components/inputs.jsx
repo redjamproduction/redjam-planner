@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
 export const money = (n) => (Number(n) || 0).toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -55,21 +55,122 @@ export function Field({ type = 'text', value, onChange, options, label, t = (x) 
   }
 }
 
-export function Block({ title, children, actions, hint, id }) {
+// ── Responsive + collapsible blocks ──────────────────────────
+const mq = typeof window !== 'undefined' ? window.matchMedia('(max-width: 640px)') : null;
+export function useIsMobile() {
+  return useSyncExternalStore(
+    (cb) => { mq?.addEventListener('change', cb); return () => mq?.removeEventListener('change', cb); },
+    () => !!mq?.matches, () => false,
+  );
+}
+
+// Planner passes { sectionId, index } so each block can remember open/closed.
+export const BlockCtx = createContext(null);
+const OPEN_KEY = 'rj-open-blocks';
+const readOpen = () => { try { return JSON.parse(localStorage.getItem(OPEN_KEY) || '{}'); } catch { return {}; } };
+export const openBus = new EventTarget(); // 'set' events: { detail: { ids, open } }
+
+export function Block({ title, children, actions, hint, id, summary, fixed, sub }) {
+  const ctx = useContext(BlockCtx);
+  const mobile = useIsMobile();
+  const key = ctx && !fixed ? `${ctx.sectionId}:${ctx.index}${sub ? `-${sub}` : ''}` : null;
+  const [open, setOpen] = useState(() => {
+    if (!key) return true;
+    const saved = readOpen()[key];
+    if (saved !== undefined) return saved;
+    return !mobile || (ctx.index === 0 && !sub);
+  });
+  useEffect(() => {
+    if (!key) return undefined;
+    const on = (e) => {
+      if (e.detail.ids !== 'all' && !e.detail.ids.includes(key)) return;
+      setOpen(e.detail.open);
+      const all = readOpen(); all[key] = e.detail.open; localStorage.setItem(OPEN_KEY, JSON.stringify(all));
+    };
+    openBus.addEventListener('set', on);
+    return () => openBus.removeEventListener('set', on);
+  }, [key]);
+  const toggle = () => {
+    const next = !open; setOpen(next);
+    const all = readOpen(); all[key] = next; localStorage.setItem(OPEN_KEY, JSON.stringify(all));
+  };
+  const collapsible = !!key && !!title;
   return (
-    <section className="block" id={id}>
+    <section className={`block ${collapsible && !open ? 'closed' : ''}`} id={id || (key ? `b-${key.replace(':', '-')}` : undefined)}>
       {(title || actions) && (
-        <header className="block-head">
-          {title && <h3>{title}</h3>}
-          {actions && <div className="block-actions">{actions}</div>}
+        <header className={`block-head ${collapsible ? 'clickable' : ''}`} onClick={collapsible ? toggle : undefined}>
+          {title && <h3>{collapsible && <span className="caret" aria-hidden="true">{open ? '−' : '+'}</span>}{title}</h3>}
+          <div className="block-actions" onClick={(e) => e.stopPropagation()}>
+            {collapsible && !open && summary ? <span className="pill">{summary}</span> : null}
+            {(!collapsible || open) && actions}
+          </div>
         </header>
       )}
-      {hint && <p className="hint">{hint}</p>}
-      {children}
+      {(!collapsible || open) && (
+        <>
+          {hint && <p className="hint">{hint}</p>}
+          {children}
+        </>
+      )}
     </section>
   );
 }
 
 export function IconBtn({ label, onClick, children, className = '' }) {
   return <button type="button" className={`icon-btn ${className}`} aria-label={label} title={label} onClick={onClick}>{children}</button>;
+}
+
+// Mobile: rows collapse to one tappable line; tap to edit every field.
+const display = (c, v, t) => {
+  if (v == null || v === '' || v === false) return '';
+  if (c.type === 'money') return money(v);
+  if (c.type === 'check') return `✓ ${t(c.label)}`;
+  if (c.type === 'date') return new Date(`${v}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return String(v);
+};
+
+export function MobileRows({ rows, cols, t = (x) => x, onEdit, onDelete, onMove, onAdd, addLabel = 'Add', inline = [], placeholder = 'New item', rowClass }) {
+  const [openId, setOpenId] = useState(null);
+  const [first, ...rest] = cols;
+  const inlineCols = cols.filter((c) => inline.includes(c.k));
+  return (
+    <ul className="mrows">
+      {rows.map((r, i) => {
+        const isOpen = openId === r.id;
+        const sub = rest.filter((c) => !inline.includes(c.k)).map((c) => display(c, r[c.k], t)).filter(Boolean).slice(0, 2).join(' · ');
+        return (
+          <li key={r.id} className={`${isOpen ? 'open' : ''} ${rowClass ? rowClass(r) : ''}`}>
+            <div className="mrow-head">
+              <button type="button" className="mrow-main" onClick={() => setOpenId(isOpen ? null : r.id)} aria-expanded={isOpen}>
+                <span className="mrow-title">{r[first.k] ? display(first, r[first.k], t) : <em className="muted">{placeholder}</em>}</span>
+                {sub && <span className="mrow-sub">{sub}</span>}
+              </button>
+              {inlineCols.map((c) => (
+                <span key={c.k} className={`mrow-inline col-${c.type || 'text'}`}>
+                  <Field {...c} compact t={t} label={t(c.label)} value={r[c.k]} onChange={(v) => onEdit(i, c.k, v)} />
+                </span>
+              ))}
+              <span className="mrow-chev" aria-hidden="true" onClick={() => setOpenId(isOpen ? null : r.id)}>{isOpen ? '⌃' : '⌄'}</span>
+            </div>
+            {isOpen && (
+              <div className="mrow-body">
+                {cols.filter((c) => !inline.includes(c.k)).map((c) => (
+                  <label key={c.k} className="fld">
+                    <span className="lbl">{t(c.label)}</span>
+                    <Field {...c} t={t} label={t(c.label)} value={r[c.k]} onChange={(v) => onEdit(i, c.k, v)} />
+                  </label>
+                ))}
+                <div className="row-btns">
+                  {onMove && <button type="button" className="link-btn" onClick={() => onMove(i, -1)}>Move up</button>}
+                  <button type="button" className="link-btn danger" onClick={() => { onDelete(i); setOpenId(null); }}>Remove</button>
+                  <button type="button" className="link-btn" onClick={() => setOpenId(null)}>Done</button>
+                </div>
+              </div>
+            )}
+          </li>
+        );
+      })}
+      {onAdd && <li className="mrow-add"><button type="button" className="add-btn" onClick={() => setOpenId(onAdd())}>+ {addLabel}</button></li>}
+    </ul>
+  );
 }

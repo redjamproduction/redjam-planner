@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { AutoTextarea, Block, Field, IconBtn, money, sum, uid } from './inputs.jsx';
+import { AutoTextarea, Block, Field, IconBtn, MobileRows, money, sum, uid, useIsMobile } from './inputs.jsx';
 
 // ── Fields: a simple form ──────────────────────────────────────
 export function FieldsBlock({ block, value = {}, onChange, t }) {
   return (
-    <Block title={t(block.title)}>
+    <Block title={t(block.title)} summary={`${block.fields.filter((f) => value[f.k]).length} of ${block.fields.length} filled`}>
       <div className="form-grid">
         {block.fields.map((f) => (
           <label key={f.k} className={`fld ${f.wide || f.type === 'textarea' ? 'wide' : ''}`}>
@@ -19,7 +19,7 @@ export function FieldsBlock({ block, value = {}, onChange, t }) {
 
 export function NotesBlock({ block, value, onChange, t }) {
   return (
-    <Block title={t(block.title)}>
+    <Block title={t(block.title)} summary={value ? 'Written' : 'Empty'}>
       <AutoTextarea className="in notes" minRows={4} value={value} placeholder={block.placeholder} onChange={onChange} />
     </Block>
   );
@@ -33,10 +33,11 @@ const seedRows = (block, t) => (block.seed || []).map((r, i) => {
 });
 
 export function ListBlock({ block, value, onChange, t }) {
+  const mobile = useIsMobile();
   const rows = value ?? seedRows(block, t);
   const set = (next) => onChange(next);
   const edit = (i, k, v) => set(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
-  const add = () => set([...rows, { id: uid() }]);
+  const add = () => { const id = uid(); set([...rows, { id }]); return id; };
   const del = (i) => set(rows.filter((_, j) => j !== i));
   const move = (i, d) => {
     const j = i + d; if (j < 0 || j >= rows.length) return;
@@ -55,9 +56,24 @@ export function ListBlock({ block, value, onChange, t }) {
   const moneyCols = block.cols.filter((c) => c.type === 'money');
   const actions = block.sortBy && rows.length > 1 ? <button type="button" className="link-btn" onClick={sortRows}>Sort by {block.sortBy.join(' & ')}</button> : null;
 
+  const filled = rows.filter((r) => Object.entries(r).some(([k, v]) => k !== 'id' && v !== '' && v != null && !(block.seed && k === block.cols[0].k))).length;
+  const summary = rows.length ? `${rows.length} ${rows.length === 1 ? 'item' : 'items'}${block.seed ? ` · ${filled} filled` : ''}` : 'Empty';
+
+  if (mobile) {
+    return (
+      <Block title={t(block.title)} hint={block.hint} actions={actions} summary={summary}>
+        <MobileRows
+          rows={rows} cols={block.cols} t={t} onEdit={edit} onDelete={del} onMove={block.layout === 'cards' ? null : move}
+          onAdd={add} addLabel={block.add || 'Add a row'} inline={block.cols.filter((c) => c.type === 'check').map((c) => c.k).slice(0, 1)}
+        />
+        {moneyCols.length > 0 && rows.length > 0 && <p className="mrow-total">Total {moneyCols.map((c) => `${t(c.label)}: ${money(sum(rows, c.k))}`).join(' · ')}</p>}
+      </Block>
+    );
+  }
+
   if (block.layout === 'cards') {
     return (
-      <Block title={t(block.title)} hint={block.hint} actions={actions}>
+      <Block title={t(block.title)} hint={block.hint} actions={actions} summary={summary}>
         <div className="cards">
           {rows.map((r, i) => (
             <div className="card" key={r.id}>
@@ -77,7 +93,7 @@ export function ListBlock({ block, value, onChange, t }) {
   }
 
   return (
-    <Block title={t(block.title)} hint={block.hint} actions={actions}>
+    <Block title={t(block.title)} hint={block.hint} actions={actions} summary={summary}>
       <div className="table-wrap">
         <table className="grid">
           <thead>
@@ -121,7 +137,7 @@ export function ListBlock({ block, value, onChange, t }) {
 }
 
 // ── Checklist: grouped to-dos with progress ──────────────────
-const seedChecklist = (block, t) => block.groups.flatMap(([g, items], gi) => items.map((text, i) => ({ id: `s${gi}_${i}`, g: t(g), text: t(text), done: false })));
+export const seedChecklist = (block, t) => block.groups.flatMap(([g, items], gi) => items.map((text, i) => ({ id: `s${gi}_${i}`, g: t(g), text: t(text), done: false })));
 
 export function ChecklistBlock({ block, value, onChange, t }) {
   const items = value ?? seedChecklist(block, t);
@@ -138,6 +154,7 @@ export function ChecklistBlock({ block, value, onChange, t }) {
   return (
     <Block
       title={t(block.title)}
+      summary={`${done} / ${items.length} done`}
       actions={(
         <>
           <span className="pill">{done} / {items.length}</span>
@@ -156,10 +173,11 @@ export function ChecklistBlock({ block, value, onChange, t }) {
                 {gi.filter((i) => !hideDone || !i.done).map((it) => (
                   <li key={it.id} className={it.done ? 'done' : ''}>
                     <label className="check">
-                      <input type="checkbox" checked={!!it.done} onChange={(e) => set(items.map((x) => (x.id === it.id ? { ...x, done: e.target.checked } : x)))} />
+                      <input type="checkbox" checked={!!it.done} onChange={(e) => set(items.map((x) => (x.id === it.id ? { ...x, done: e.target.checked, status: '' } : x)))} />
                       <span />
                     </label>
                     <input className="in bare" value={it.text} aria-label="Task" onChange={(e) => set(items.map((x) => (x.id === it.id ? { ...x, text: e.target.value } : x)))} />
+                    {it.status === 'doing' && !it.done && <span className="doing-tag">In progress</span>}
                     <IconBtn label="Remove" className="ghost" onClick={() => set(items.filter((x) => x.id !== it.id))}>×</IconBtn>
                   </li>
                 ))}
@@ -195,6 +213,7 @@ export function CompareBlock({ block, value, onChange, t }) {
   return (
     <Block
       title={t(block.title)}
+      summary={v.chosen != null && options[v.chosen]?.name ? `★ ${options[v.chosen].name}` : `${options.filter((o) => o.name).length} options`}
       actions={options.length < 5 && <button type="button" className="link-btn" onClick={() => set({ options: [...options, {}] })}>+ Option</button>}
     >
       <div className="compare" style={{ '--n': options.length }}>
@@ -261,7 +280,7 @@ export function PaletteBlock({ block, value, onChange, t }) {
   const colors = value || [];
   const set = (next) => onChange(next);
   return (
-    <Block title={t(block.title)} hint="Tap a swatch to pick a color. Paste hex codes from Pinterest or your stationer.">
+    <Block title={t(block.title)} summary={`${colors.length} colors`} hint="Tap a swatch to pick a color. Paste hex codes from Pinterest or your stationer.">
       <div className="palette">
         {colors.map((c, i) => (
           <div className="swatch" key={c.id}>

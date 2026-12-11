@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Block, Field, IconBtn, money, sum, uid } from './inputs.jsx';
+import { Block, Field, IconBtn, MobileRows, money, sum, uid, useIsMobile } from './inputs.jsx';
+import { BudgetCharts } from './BudgetCharts.jsx';
 import { BUDGET_SEED } from '../sections.js';
 
 const seed = (t) => ({
@@ -28,7 +29,8 @@ export function budgetTotals(plan) {
 
 export function BudgetBlock({ value, onChange, t }) {
   const plan = value ?? seed(t);
-  const [open, setOpen] = useState(() => new Set(['c0']));
+  const [open, setOpen] = useState(() => new Set());
+  const mobile = useIsMobile();
   const tot = budgetTotals(plan);
   const set = (patch) => onChange({ ...plan, ...patch });
   const editCat = (ci, patch) => set({ cats: plan.cats.map((c, j) => (j === ci ? { ...c, ...patch } : c)) });
@@ -38,7 +40,7 @@ export function BudgetBlock({ value, onChange, t }) {
 
   return (
     <>
-      <Block title="At a glance">
+      <Block title="At a glance" fixed>
         <div className="stats">
           <label className="stat-in">
             <span>Total budget</span>
@@ -49,7 +51,7 @@ export function BudgetBlock({ value, onChange, t }) {
           <div><strong>{money(tot.paid)}</strong><span>Paid so far</span></div>
           <div className={left < 0 ? 'over' : ''}><strong>{money(Math.abs(left))}</strong><span>{left < 0 ? 'Over budget' : 'Left to allocate'}</span></div>
         </div>
-        {tot.total > 0 && <div className="progress big"><span className={left < 0 ? 'over' : ''} style={{ width: `${Math.min(100, (committed / tot.total) * 100)}%` }} /></div>}
+        <BudgetCharts plan={plan} tot={tot} />
       </Block>
 
       {plan.cats.map((c, ci) => {
@@ -63,6 +65,13 @@ export function BudgetBlock({ value, onChange, t }) {
             {isOpen && (
               <>
                 <label className="fld inline"><span className="lbl">Category name</span><input className="in compact" value={c.name} onChange={(e) => editCat(ci, { name: e.target.value })} /></label>
+                {mobile ? (
+                  <MobileRows
+                    rows={c.items} cols={COLS} inline={['est']} placeholder="New line"
+                    onEdit={(ii, k, v) => editItem(ci, ii, k, v)} onDelete={(ii) => editCat(ci, { items: c.items.filter((_, j) => j !== ii) })}
+                    rowClass={(r) => (r.paid ? 'done' : '')}
+                  />
+                ) : (
                 <div className="table-wrap">
                   <table className="grid">
                     <thead><tr>{COLS.map((col) => <th key={col.k} className={`col-${col.type || 'text'}`}>{col.label}</th>)}<th className="col-tools" /></tr></thead>
@@ -80,6 +89,7 @@ export function BudgetBlock({ value, onChange, t }) {
                     </tbody>
                   </table>
                 </div>
+                )}
                 <div className="row-btns">
                   <button type="button" className="add-btn" onClick={() => editCat(ci, { items: [...c.items, { id: uid() }] })}>+ Add a line</button>
                   <button type="button" className="link-btn danger" onClick={() => { if (window.confirm(`Remove the whole "${c.name}" category?`)) set({ cats: plan.cats.filter((_, j) => j !== ci) }); }}>Remove category</button>
@@ -92,7 +102,7 @@ export function BudgetBlock({ value, onChange, t }) {
       <button type="button" className="add-btn" onClick={() => { const id = uid(); set({ cats: [...plan.cats, { id, name: 'New category', items: [{ id: uid() }] }] }); setOpen(new Set([...open, id])); }}>+ Add a category</button>
 
       {tot.upcoming.length > 0 && (
-        <Block title="Payment tracker">
+        <Block title="Payment tracker" sub="pay" summary={`${tot.upcoming.length} payments due`}>
           <ul className="upcoming">
             {tot.upcoming.map((i) => <li key={i.id}><span className="date">{new Date(`${i.due}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span><span>{i.name}{i.vendor ? ` · ${i.vendor}` : ''}</span><strong>{money((Number(i.actual || i.est) || 0) - (Number(i.deposit) || 0))}</strong></li>)}
           </ul>

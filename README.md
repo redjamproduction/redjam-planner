@@ -15,6 +15,10 @@ Everything runs on the free **Spark** plan: no Cloud Functions, no Cloud Storage
   Attire & Beauty, Photo & Film (shot list, family formals, notes for Rezia & Jamal), Venue,
   Food & Drink, Stationery (tracker + RSVP view), Guests (CSV export), Lodging, Seating
   (drag-and-drop tables fed from the guest list), Gifts, Bridal Shower.
+- **Planning board**: To do / Working on / Done columns over the same checklists (and over the 19 sections), drag and drop on desktop, tap to move on mobile.
+- **Your aesthetic**: on-device color extraction from mood board photos and image links, suggested palettes (from photos, light & airy, deep & moody) and aesthetic words. Free and private: nothing leaves the device.
+- **Budget charts**: paid / still to pay / unallocated bar, and where the money goes by category.
+- Mobile: collapsible blocks, one-line rows that expand to edit, bottom tab bar, jump links.
 - Dashboard with countdown, progress, upcoming dates and payments. Print any section. Backup download.
 - **Studio view** (`#/studio`) for Rezia & Jamal: every couple, wedding date, progress, guest count,
   and a shortcut to their shot list.

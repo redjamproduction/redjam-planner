@@ -49,7 +49,8 @@ export const SECTIONS = [
     id: 'inspiration', title: 'Inspiration', kicker: 'II',
     intro: 'Getting a feel for the ambience and decor of the day. There is so much to choose from, so this is all about narrowing down your likes and dislikes.',
     blocks: [
-      { type: 'moodboard', title: 'Wedding mood board', board: 'inspiration', tags: L('Table decor|Flowers|Venue|Dress|Suit|Cake|Stationery|Other') },
+      { type: 'moodboard', title: 'Wedding mood board', board: 'inspiration', colors: true, tags: L('Table decor|Flowers|Venue|Dress|Suit|Cake|Stationery|Other') },
+      { type: 'aesthetic' },
       { type: 'list', title: 'Saved links (Pinterest, Instagram, websites)', k: 'links', cols: [
         { k: 'title', label: 'What it is' }, { k: 'url', label: 'Link', type: 'url' },
         { k: 'tag', label: 'Category', type: 'select', options: ['', ...L('Table decor|Flowers|Venue|Dress|Suit|Cake|Stationery|Other')] },
@@ -241,7 +242,7 @@ export const SECTIONS = [
     id: 'attire', title: 'Attire & Beauty', kicker: 'X',
     intro: 'Many wedding outfits are made to measure, and it can be hard to keep track. Here is what the wedding party will wear, accessories and shoes included.',
     blocks: [
-      { type: 'moodboard', title: 'Attire mood board', board: 'attire' },
+      { type: 'moodboard', title: 'Attire mood board', board: 'attire', colors: true },
       { type: 'fields', title: 'Outfit one (e.g. the dress)', k: 'outfitA', fields: [
         { k: 'from', label: 'Bought from' }, { k: 'style', label: 'Style' }, { k: 'color', label: 'Color' }, { k: 'price', label: 'Price', type: 'money' },
         { k: 'tailor', label: 'Seamstress / tailor' }, { k: 'tailorContact', label: 'Their phone / email' }, { k: 'tailorAddress', label: 'Their address', wide: true },

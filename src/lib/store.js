@@ -151,6 +151,8 @@ export async function deletePlanner(pid, code) {
 // only loaded when a mood board is opened, and only once per visit.
 export const MAX_IMAGES = 60;
 const imageCache = new Map(); // pid -> Promise<array>
+export const imagesBus = new EventTarget();
+const changed = (pid, list) => { imagesBus.dispatchEvent(new CustomEvent('change', { detail: { pid, list } })); return list; };
 
 export function loadImages(pid, force = false) {
   if (force || !imageCache.has(pid)) {
@@ -167,29 +169,33 @@ export async function addImage(pid, img) {
   const list = await loadImages(pid);
   const next = [...list, { id: r.id, ...data }];
   imageCache.set(pid, Promise.resolve(next));
-  return next;
+  return changed(pid, next);
 }
 
 export async function removeImage(pid, id) {
   await deleteDoc(doc(db, 'planners', pid, 'images', id));
   const next = (await loadImages(pid)).filter((i) => i.id !== id);
   imageCache.set(pid, Promise.resolve(next));
-  return next;
+  return changed(pid, next);
 }
 
 export async function updateImage(pid, id, patch) {
   await updateDoc(doc(db, 'planners', pid, 'images', id), patch);
   const next = (await loadImages(pid)).map((i) => (i.id === id ? { ...i, ...patch } : i));
   imageCache.set(pid, Promise.resolve(next));
-  return next;
+  return changed(pid, next);
 }
 
+// Accepts an uploaded File, or an image web address (works when the site allows it).
 export function compressImage(file, maxDim = 1000, maxChars = 140000) {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
+    const isUrl = typeof file === 'string';
+    const url = isUrl ? file : URL.createObjectURL(file);
     const img = new Image();
+    if (isUrl) img.crossOrigin = 'anonymous';
     img.onload = () => {
-      URL.revokeObjectURL(url);
+      if (!isUrl) URL.revokeObjectURL(url);
+      try {
       let dim = maxDim;
       for (let attempt = 0; attempt < 8; attempt++) {
         const scale = Math.min(1, dim / Math.max(img.width, img.height));
@@ -203,8 +209,14 @@ export function compressImage(file, maxDim = 1000, maxChars = 140000) {
         dim = Math.round(dim * 0.8);
       }
       reject(new Error('Image too large'));
+      } catch {
+        reject(new Error('That website does not let other sites read its images. Save the picture (or take a screenshot) and upload it instead.'));
+      }
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image')); };
+    img.onerror = () => {
+      if (!isUrl) URL.revokeObjectURL(url);
+      reject(new Error(isUrl ? 'Could not load an image from that link. Use a direct image link (right-click the picture, Copy image address), or save it and upload it.' : 'Could not read that image'));
+    };
     img.src = url;
   });
 }
