@@ -434,6 +434,15 @@ export const GUEST_FIELDS = [
 
 // ── Hiding (nothing is deleted: only these flags change) ──────
 // data.prefs.hidden = { sections: { [sectionId]: true }, blocks: { ['sectionId:blockId']: true } }
+// Where each block's data lives: data[section][key].
+export const storeOf = (section, block) => {
+  if (block.custom) return [section.id, block.k];
+  if (block.type === 'guests') return ['guests', 'list'];
+  if (block.type === 'budget') return ['budget', 'plan'];
+  if (block.type === 'seating') return ['seating', 'tables'];
+  // Mood boards keep their photos elsewhere; their words live under the board's name.
+  return [section.id, block.k || (block.type === 'moodboard' ? `mood_${block.board}` : block.type)];
+};
 export const blockId = (b) => b.k || b.type;
 export const blockTitle = (b) => b.title || ({ aesthetic: 'Your aesthetic', seating: 'Seating chart', budget: 'Budget', guests: 'Guest list' }[b.type] || b.type);
 export const hiddenOf = (data) => ({ sections: data?.prefs?.hidden?.sections || {}, blocks: data?.prefs?.hidden?.blocks || {} });

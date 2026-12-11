@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { celebrateBig, setSound, soundOn } from '../lib/celebrate.js';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { celebrateBig, chime, setSound, soundOn } from '../lib/celebrate.js';
+import { canSpeak } from '../lib/speech.js';
+
+const VoiceMode = lazy(() => import('../voice/VoiceMode.jsx'));
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
 import { deletePlanner, usePlanner } from '../lib/store.js';
-import { SECTIONS, SECTION_PRESETS, CUSTOM_PART_TYPES, blockId, blockTitle, hiddenOf, isBlockHidden, makeCustomPart, newSectionId, sectionsOf, visibleSections } from '../sections.js';
+import { SECTIONS, SECTION_PRESETS, CUSTOM_PART_TYPES, blockId, blockTitle, hiddenOf, isBlockHidden, makeCustomPart, newSectionId, sectionsOf, storeOf, visibleSections } from '../sections.js';
 import { Logo } from '../components/Logo.jsx';
 import { planTimeline } from '../lib/timeline.js';
 import { seedChecklist, ChecklistBlock, CompareBlock, FieldsBlock, ListBlock, NotesBlock, PaletteBlock } from '../components/blocks.jsx';
@@ -16,14 +19,6 @@ import { AestheticBlock } from '../components/Aesthetic.jsx';
 import Board from './Board.jsx';
 import { go } from '../lib/route.js';
 
-// Where each block's data lives: data[section][key].
-const storeOf = (section, block) => {
-  if (block.custom) return [section.id, block.k];
-  if (block.type === 'guests') return ['guests', 'list'];
-  if (block.type === 'budget') return ['budget', 'plan'];
-  if (block.type === 'seating') return ['seating', 'tables'];
-  return [section.id, block.k];
-};
 
 const isFilled = (v) => {
   if (v == null || v === '' || v === false) return false;
@@ -54,6 +49,8 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
   const lastLocal = useRef(0);
   const update = useCallback((...a) => { lastLocal.current = Date.now(); rawUpdate(...a); }, [rawUpdate]);
   const [sound, setSoundState] = useState(soundOn);
+  const [voice, setVoice] = useState(false);
+  const dataRef = useRef(null);
   // Celebrate when one of *your* edits completes a section or passes a milestone.
   const prevProg = useRef(null);
   useEffect(() => {
@@ -90,6 +87,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
   if (!planner) return <div className="center-page"><Logo /><p className="muted">Opening your planner…</p></div>;
 
   const data = planner.data || {};
+  dataRef.current = data;
   const hidden = hiddenOf(data);
   const allSections = sectionsOf(data);
   const shownSections = visibleSections(data);
@@ -104,7 +102,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
   const ctxHide = { hidden, setHidden, showAll: () => update('prefs', 'hidden', { sections: {}, blocks: {} }), mine, allSections };
 
   return (
-    <div className="app">
+    <div className={`app ${voice ? 'voice-open' : ''}`}>
       <aside className={`sidebar ${navOpen ? 'open' : ''}`}>
         <Logo small />
         <a className={`couple ${sectionId === 'home' ? 'active' : ''}`} href={`#/p/${pid}`}>
@@ -137,6 +135,16 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
         <header className="mainbar">
           <button type="button" className="menu-btn" onClick={() => setNavOpen(true)} aria-label="Open menu">☰</button>
           <span className={`save-status ${status}`} role="status">{STATUS[status]}</span>
+          <button
+            type="button" className="voice-btn" aria-pressed={voice}
+            onClick={() => {
+              // Unlock speech on iPhone: it must start from a tap.
+              if (canSpeak && !voice) { try { window.speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { /* ignore */ } }
+              setVoice(!voice);
+            }}
+          >
+            <span className="voice-btn-dot" aria-hidden="true" />{voice ? 'Voice on' : 'Talk it through'}
+          </button>
           <button type="button" className="link-btn sound-btn" onClick={() => { setSound(!sound); setSoundState(!sound); }} title="Celebration sounds" aria-pressed={sound}>{sound ? '♪ Sound on' : '♪ Sound off'}</button>
           <button type="button" className="link-btn print-btn" onClick={() => window.print()}>Print</button>
         </header>
@@ -146,6 +154,26 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
         {sectionId === 'customize' && <Customize pid={pid} t={t} {...ctxHide} />}
         {sectionId === 'settings' && <Settings planner={planner} pid={pid} updateMeta={updateMeta} user={user} />}
         <TabBar pid={pid} sectionId={sectionId} openMenu={() => setNavOpen(true)} />
+        {voice && (
+          <Suspense fallback={null}>
+            <VoiceMode
+              onClose={() => setVoice(false)}
+              api={{
+                pid, planner, t, timeline, update,
+                getData: () => dataRef.current,
+                sections: () => visibleSections(dataRef.current || {}),
+                progressOf: (s) => sectionProgress(s, dataRef.current || {}),
+                goSection: (id) => { if (sectionId !== id) go(`/p/${pid}/${id}`); },
+                focusBlock: (secId, b) => setTimeout(() => {
+                  const bid = blockId(b);
+                  openBus.dispatchEvent(new CustomEvent('set', { detail: { ids: [`${secId}:${bid}`], open: true } }));
+                  setTimeout(() => document.getElementById(`b-${secId}-${bid}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+                }, 120),
+                celebrate: () => chime('task'),
+              }}
+            />
+          </Suspense>
+        )}
         {section && (
           <main className="section" key={section.id}>
             <div className="section-head">

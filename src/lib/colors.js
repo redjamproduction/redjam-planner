@@ -84,7 +84,7 @@ export function mergePalettes(palettes, k = 6) {
 }
 
 // Friendly wedding color names.
-const NAMES = [
+export const NAMES = [
   ['Ivory', '#fffff0'], ['Cream', '#f3ead7'], ['Champagne', '#e8d6b3'], ['Sand', '#d8c3a5'], ['Greige', '#bdb5a9'], ['Taupe', '#8b7d6b'],
   ['Mocha', '#6f4e37'], ['Espresso', '#3b2a20'], ['Charcoal', '#36363a'], ['Black', '#111111'], ['White', '#fafafa'], ['Dove grey', '#b7b7b7'],
   ['Blush', '#f2c9c3'], ['Dusty rose', '#c99a9a'], ['Mauve', '#a87f8d'], ['Rose', '#d9798a'], ['Coral', '#ef8a6f'], ['Peach', '#f6c5a5'],

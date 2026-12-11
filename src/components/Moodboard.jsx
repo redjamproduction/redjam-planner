@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Block, IconBtn } from './inputs.jsx';
-import { addImage, compressImage, loadImages, MAX_IMAGES, removeImage, updateImage } from '../lib/store.js';
+import { addImage, compressImage, imagesBus, loadImages, MAX_IMAGES, removeImage, updateImage } from '../lib/store.js';
 import { colorName, paletteFromImage } from '../lib/colors.js';
 
 function Swatches({ src }) {
@@ -10,7 +10,7 @@ function Swatches({ src }) {
   return <div className="img-sw">{pal.map((c, i) => <span key={i} style={{ background: c.hex, flexGrow: c.weight }} title={`${colorName(c.hex)} ${c.hex}`} />)}</div>;
 }
 
-export function MoodboardBlock({ block, pid, t }) {
+export function MoodboardBlock({ block, pid, t, value, onChange }) {
   const [all, setAll] = useState(null);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -20,6 +20,12 @@ export function MoodboardBlock({ block, pid, t }) {
   const fileRef = useRef(null);
 
   useEffect(() => { let on = true; loadImages(pid).then((l) => on && setAll(l)).catch((e) => on && setErr(e.message)); return () => { on = false; }; }, [pid]);
+  // Photos added elsewhere (e.g. from voice mode) show up here too.
+  useEffect(() => {
+    const on = (e) => { if (e.detail.pid === pid) setAll(e.detail.list); };
+    imagesBus.addEventListener('change', on);
+    return () => imagesBus.removeEventListener('change', on);
+  }, [pid]);
 
   const images = (all || []).filter((i) => i.board === block.board);
   const shown = tag === 'All' ? images : images.filter((i) => i.tag === tag);
@@ -59,6 +65,12 @@ export function MoodboardBlock({ block, pid, t }) {
       actions={<span className="pill">{(all?.length || 0)} / {MAX_IMAGES} photos</span>}
       hint="Photos are resized on your device before saving, so screenshots and phone photos are perfect."
     >
+      {(value?.words || onChange) && (
+        <label className="fld mood-words">
+          <span className="lbl">In your words</span>
+          <input className="in bare" value={value?.words || ''} placeholder="A few words for the feel, e.g. romantic, candlelit, garden" onChange={(e) => onChange?.({ ...(value || {}), words: e.target.value })} />
+        </label>
+      )}
       {block.tags && (
         <div className="seg wrap">
           {['All', ...block.tags].map((x) => <button type="button" key={x} className={tag === x ? 'on' : ''} onClick={() => setTag(x)}>{x}</button>)}
