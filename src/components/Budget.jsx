@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Block, Field, IconBtn, MobileRows, money, sum, uid, useIsMobile } from './inputs.jsx';
 import { BudgetCharts } from './BudgetCharts.jsx';
+import { chime, petals } from '../lib/celebrate.js';
 import { BUDGET_SEED } from '../sections.js';
 
 const seed = (t) => ({
@@ -34,7 +35,10 @@ export function BudgetBlock({ value, onChange, t }) {
   const tot = budgetTotals(plan);
   const set = (patch) => onChange({ ...plan, ...patch });
   const editCat = (ci, patch) => set({ cats: plan.cats.map((c, j) => (j === ci ? { ...c, ...patch } : c)) });
-  const editItem = (ci, ii, k, v) => editCat(ci, { items: plan.cats[ci].items.map((it, j) => (j === ii ? { ...it, [k]: v } : it)) });
+  const editItem = (ci, ii, k, v) => {
+    if (k === 'paid' && v) { chime('task'); petals({ count: 10 }); }
+    editCat(ci, { items: plan.cats[ci].items.map((it, j) => (j === ii ? { ...it, [k]: v } : it)) });
+  };
   const committed = tot.actual || tot.est;
   const left = tot.total - committed;
 

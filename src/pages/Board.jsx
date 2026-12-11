@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { SECTIONS, isBlockHidden, visibleSections } from '../sections.js';
 import { seedChecklist } from '../components/blocks.jsx';
 import { IconBtn, uid, useIsMobile } from '../components/inputs.jsx';
+import { celebrateTask, petals, chime } from '../lib/celebrate.js';
 
 const COLS = [
   { id: 'todo', title: 'To do' },
@@ -48,8 +49,17 @@ export default function Board({ planner, pid, update, t, progressOf }) {
   const stages = data.board?.stages || {};
   const sectionCards = visibleSections(data).map((s) => ({ ...s, p: progressOf(s), stage: sectionStage(stages, s.id, progressOf(s)) }));
 
-  const moveTask = (id, stage) => { setItems(items.map((i) => (i.id === id ? withStage(i, stage) : i))); setPicked(null); };
-  const moveSection = (id, stage) => { update('board', 'stages', { ...stages, [id]: stage }); setPicked(null); };
+  const moveTask = (id, stage, e) => {
+    const wasDone = items.find((i) => i.id === id)?.done;
+    setItems(items.map((i) => (i.id === id ? withStage(i, stage) : i))); setPicked(null);
+    if (stage === 'done' && !wasDone) {
+      if (e?.clientX) { chime('task'); petals({ x: e.clientX, y: e.clientY, count: 14 }); } else celebrateTask(e);
+    }
+  };
+  const moveSection = (id, stage, e) => {
+    update('board', 'stages', { ...stages, [id]: stage }); setPicked(null);
+    if (stage === 'done') { chime('task'); petals(e?.clientX ? { x: e.clientX, y: e.clientY, count: 16 } : { count: 16 }); }
+  };
   const move = mode === 'tasks' ? moveTask : moveSection;
 
   const addTask = (e) => {
@@ -93,7 +103,7 @@ export default function Board({ planner, pid, update, t, progressOf }) {
         )}
         <div className="kcard-move">
           {(mobile || isPicked) ? others.map((o) => (
-            <button type="button" key={o.id} className="link-btn" onClick={() => move(id, o.id)}>→ {o.title}</button>
+            <button type="button" key={o.id} className="link-btn" onClick={(e) => move(id, o.id, e)}>→ {o.title}</button>
           )) : <button type="button" className="link-btn kmove" onClick={() => setPicked(id)}>Move</button>}
         </div>
       </li>
@@ -142,7 +152,7 @@ export default function Board({ planner, pid, update, t, progressOf }) {
             key={col.id}
             className={`kcol ${drag ? 'droppable' : ''}`}
             onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => { e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); if (id) move(id, col.id); setDrag(null); }}
+            onDrop={(e) => { e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); if (id) move(id, col.id, e); setDrag(null); }}
           >
             {!mobile && <h3 className="kcol-title">{col.title} <span className="muted">{cardsFor(col.id).length}</span></h3>}
             <ul className="kcards">

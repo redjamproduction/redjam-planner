@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { celebrateBig, setSound, soundOn } from '../lib/celebrate.js';
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
 import { deletePlanner, usePlanner } from '../lib/store.js';
@@ -47,7 +48,26 @@ export function sectionProgress(section, data = {}) {
 const STATUS = { saved: 'All changes saved', pending: 'Saving soon…', saving: 'Saving…', offline: 'Offline: will save when you reconnect', error: 'Could not save. Retrying when you edit again.' };
 
 export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
-  const { planner, error, status, update, updateMeta, flush } = usePlanner(pid);
+  const { planner, error, status, update: rawUpdate, updateMeta, flush } = usePlanner(pid);
+  const lastLocal = useRef(0);
+  const update = useCallback((...a) => { lastLocal.current = Date.now(); rawUpdate(...a); }, [rawUpdate]);
+  const [sound, setSoundState] = useState(soundOn);
+  // Celebrate when one of *your* edits completes a section or passes a milestone.
+  const prevProg = useRef(null);
+  useEffect(() => {
+    if (!planner) return;
+    const d = planner.data || {};
+    const vis = visibleSections(d);
+    const per = Object.fromEntries(vis.map((s) => [s.id, sectionProgress(s, d)]));
+    const overall = vis.length ? Object.values(per).reduce((a, b) => a + b, 0) / vis.length : 0;
+    const prev = prevProg.current;
+    prevProg.current = { per, overall };
+    if (!prev || Date.now() - lastLocal.current > 4000) return;
+    const done = vis.find((s) => per[s.id] >= 0.99 && (prev.per[s.id] ?? 1) < 0.99);
+    const mile = [0.25, 0.5, 0.75, 1].find((m) => overall >= m - 0.001 && prev.overall < m - 0.001);
+    if (mile) celebrateBig(mile === 1 ? 'Your planner is complete!' : `${Math.round(mile * 100)}% of your planner done`, mile === 1 ? 'Every section finished. Now enjoy the day.' : 'Look how far you’ve come.');
+    else if (done) celebrateBig(`${done.title}: complete`, 'One more part of your day, all planned.');
+  }, [planner]);
   const [navOpen, setNavOpen] = useState(false);
   const t = useCallback((s) => (typeof s === 'string' && planner ? s.replace(/\{A\}/g, planner.nameA || 'Partner 1').replace(/\{B\}/g, planner.nameB || 'Partner 2') : s), [planner]);
   useEffect(() => { setNavOpen(false); }, [sectionId]);
@@ -112,6 +132,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
         <header className="mainbar">
           <button type="button" className="menu-btn" onClick={() => setNavOpen(true)} aria-label="Open menu">☰</button>
           <span className={`save-status ${status}`} role="status">{STATUS[status]}</span>
+          <button type="button" className="link-btn sound-btn" onClick={() => { setSound(!sound); setSoundState(!sound); }} title="Celebration sounds" aria-pressed={sound}>{sound ? '♪ Sound on' : '♪ Sound off'}</button>
           <button type="button" className="link-btn print-btn" onClick={() => window.print()}>Print</button>
         </header>
 
@@ -324,6 +345,8 @@ function Dashboard({ planner, pid, t }) {
         {days != null && days < 0 && <p className="countdown">Married! Congratulations.</p>}
       </div>
 
+      <ProgressHero data={data} done={done} totalTasks={totalTasks} />
+
       <div className="stats dash-stats">
         <a href={`#/p/${pid}/overview`}><strong>{done}/{totalTasks}</strong><span>Tasks done</span></a>
         <a href={`#/p/${pid}/guests`}><strong>{g.total}</strong><span>Guests ({g.attending} attending)</span></a>
@@ -362,6 +385,68 @@ function Dashboard({ planner, pid, t }) {
         })}
       </div>
     </main>
+  );
+}
+
+const MILESTONES = [
+  [0, 'Just getting started', 'Every plan begins with a single tick.'],
+  [0.1, 'Finding your rhythm', 'Lovely start. Keep going.'],
+  [0.25, 'A quarter of the way', 'The big pieces are coming together.'],
+  [0.5, 'Halfway there', 'Half of your planner, done.'],
+  [0.75, 'Nearly there', 'The finishing touches are in sight.'],
+  [0.99, 'Ready to say I do', 'Everything is planned. Enjoy it.'],
+];
+
+function Ring({ value, size = 168, stroke = 6, children }) {
+  const r = (size - stroke) / 2; const c = 2 * Math.PI * r;
+  return (
+    <div className="ring" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${Math.round(value * 100)}% complete`}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--line-2)" strokeWidth={stroke} />
+        <circle
+          cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--accent)" strokeWidth={stroke} strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={c * (1 - Math.min(1, value))} transform={`rotate(-90 ${size / 2} ${size / 2})`}
+          className="ring-fill"
+        />
+      </svg>
+      <div className="ring-in">{children}</div>
+    </div>
+  );
+}
+
+function ProgressHero({ data, done, totalTasks }) {
+  const vis = visibleSections(data);
+  const per = vis.map((s) => sectionProgress(s, data));
+  const overall = per.length ? per.reduce((a, b) => a + b, 0) / per.length : 0;
+  const complete = per.filter((p) => p >= 0.99).length;
+  const started = per.filter((p) => p > 0).length;
+  const stage = [...MILESTONES].reverse().find(([m]) => overall >= m) || MILESTONES[0];
+  const next = [0.25, 0.5, 0.75, 1].find((m) => overall < m - 0.001);
+  return (
+    <div className="progress-hero">
+      <Ring value={overall}>
+        <strong>{Math.round(overall * 100)}<small>%</small></strong>
+        <span>planned</span>
+      </Ring>
+      <div className="ph-text">
+        <p className="eyebrow">Your progress</p>
+        <h3>{stage[1]}</h3>
+        <p className="muted">{stage[2]}</p>
+        <div className="ph-bars">
+          <div>
+            <span className="lbl">Checklist</span>
+            <span className="progress"><span style={{ width: `${totalTasks ? (done / totalTasks) * 100 : 0}%` }} /></span>
+            <span className="ph-num">{done} of {totalTasks} tasks</span>
+          </div>
+          <div>
+            <span className="lbl">Sections</span>
+            <span className="progress"><span style={{ width: `${vis.length ? (complete / vis.length) * 100 : 0}%` }} /></span>
+            <span className="ph-num">{complete} complete · {started} started</span>
+          </div>
+        </div>
+        {next && <p className="ph-next">Next milestone: {Math.round(next * 100)}%</p>}
+      </div>
+    </div>
   );
 }
 

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { celebrateBig, celebrateTask } from '../lib/celebrate.js';
 import { AutoTextarea, Block, Field, IconBtn, MobileRows, money, sum, uid, useIsMobile } from './inputs.jsx';
 
 // ── Fields: a simple form ──────────────────────────────────────
@@ -173,7 +174,18 @@ export function ChecklistBlock({ block, value, onChange, t }) {
                 {gi.filter((i) => !hideDone || !i.done).map((it) => (
                   <li key={it.id} className={it.done ? 'done' : ''}>
                     <label className="check">
-                      <input type="checkbox" checked={!!it.done} onChange={(e) => set(items.map((x) => (x.id === it.id ? { ...x, done: e.target.checked, status: '' } : x)))} />
+                      <input
+                        type="checkbox" checked={!!it.done}
+                        onChange={(e) => {
+                          const next = items.map((x) => (x.id === it.id ? { ...x, done: e.target.checked, status: '' } : x));
+                          set(next);
+                          if (e.target.checked) {
+                            const grp = next.filter((x) => x.g === it.g);
+                            if (grp.length > 2 && grp.every((x) => x.done)) celebrateBig(`${it.g}: all done`, `Every task in this stage of your ${t(block.title).toLowerCase()} is ticked off.`);
+                            else celebrateTask(e);
+                          }
+                        }}
+                      />
                       <span />
                     </label>
                     <input className="in bare" value={it.text} aria-label="Task" onChange={(e) => set(items.map((x) => (x.id === it.id ? { ...x, text: e.target.value } : x)))} />
