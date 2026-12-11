@@ -1,0 +1,74 @@
+rules_version = '2';
+
+// REDJAM couples planner — security rules.
+// Each couple has ONE planner document (planners/{id}) holding every section,
+// so opening the app costs 1 read and each save costs 1 write.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+
+    // Studio accounts that can see every couple's planner (the "Studio" view).
+    // Edit this list, then run: firebase deploy --only firestore:rules
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in [
+          'studio-admin@example.com'
+        ];
+    }
+
+    match /planners/{pid} {
+      function isMember() { return signedIn() && request.auth.uid in resource.data.members; }
+
+      allow get: if isMember() || isAdmin();
+      // Couples list only their own planners (query: members array-contains uid).
+      allow list: if isAdmin() || (signedIn() && request.auth.uid in resource.data.members);
+
+      allow create: if signedIn()
+        && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.ownerUid == request.auth.uid;
+
+      allow update: if
+        // Members and the studio can edit everything except ownership.
+        ((isMember() || isAdmin())
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.members.size() <= 4
+          && request.resource.data.members.size() >= 1)
+        ||
+        // A partner joining with an invite code may only add themselves.
+        (signedIn()
+          && !(request.auth.uid in resource.data.members)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberEmails', 'lastJoinCode'])
+          && request.resource.data.members == resource.data.members.concat([request.auth.uid])
+          && resource.data.members.size() < 4
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.lastJoinCode)).data.plannerId == pid);
+
+      allow delete: if isAdmin() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+
+      // Inspiration images: small compressed JPEGs, one document each.
+      match /images/{iid} {
+        function parentMember() {
+          return isAdmin() || (signedIn() && request.auth.uid in get(/databases/$(database)/documents/planners/$(pid)).data.members);
+        }
+        allow read, delete: if parentMember();
+        allow create: if parentMember()
+          && request.resource.data.keys().hasOnly(['src', 'caption', 'board', 'tag', 'createdAt', 'by', 'w', 'h'])
+          && request.resource.data.src is string
+          && request.resource.data.src.size() < 160000;
+        allow update: if parentMember()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caption', 'board', 'tag']);
+      }
+    }
+
+    // Invite codes let a partner join a planner. Readable by code only (no listing).
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/planners/$(request.resource.data.plannerId)).data.members;
+      allow delete: if signedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/planners/$(resource.data.plannerId)).data.members;
+    }
+  }
+}

@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { signOut } from 'firebase/auth';
+import { auth } from '../lib/firebase.js';
+import { deletePlanner, usePlanner } from '../lib/store.js';
+import { SECTIONS } from '../sections.js';
+import { Logo } from '../components/Logo.jsx';
+import { ChecklistBlock, CompareBlock, FieldsBlock, ListBlock, NotesBlock, PaletteBlock } from '../components/blocks.jsx';
+import { GuestsBlock, guestStats } from '../components/Guests.jsx';
+import { BudgetBlock, budgetTotals } from '../components/Budget.jsx';
+import { SeatingBlock } from '../components/Seating.jsx';
+import { MoodboardBlock } from '../components/Moodboard.jsx';
+import { Block, money } from '../components/inputs.jsx';
+import { go } from '../lib/route.js';
+
+// Where each block's data lives: data[section][key].
+const storeOf = (section, block) => {
+  if (block.type === 'guests') return ['guests', 'list'];
+  if (block.type === 'budget') return ['budget', 'plan'];
+  if (block.type === 'seating') return ['seating', 'tables'];
+  return [section.id, block.k];
+};
+
+const isFilled = (v) => {
+  if (v == null || v === '' || v === false) return false;
+  if (Array.isArray(v)) return v.some(isFilled);
+  if (typeof v === 'object') return Object.entries(v).some(([k, x]) => k !== 'id' && isFilled(x));
+  return true;
+};
+
+export function sectionProgress(section, data = {}) {
+  const blocks = section.blocks.filter((b) => b.type !== 'moodboard');
+  if (!blocks.length) return 0;
+  let score = 0;
+  for (const b of blocks) {
+    const [s, k] = storeOf(section, b);
+    const v = data[s]?.[k];
+    if (b.type === 'checklist' && Array.isArray(v)) score += v.length ? v.filter((i) => i.done).length / v.length : 0;
+    else if (b.type === 'list' && b.seed && Array.isArray(v)) score += v.some((r) => Object.entries(r).some(([kk, x]) => !['id', ...Object.keys(b.seed[0] || {})].includes(kk) && isFilled(x))) ? 1 : 0;
+    else if (b.type === 'budget') score += Number(v?.total) > 0 ? 1 : 0;
+    else score += isFilled(v) ? 1 : 0;
+  }
+  return score / blocks.length;
+}
+
+const STATUS = { saved: 'All changes saved', pending: 'Saving soon…', saving: 'Saving…', offline: 'Offline: will save when you reconnect', error: 'Could not save. Retrying when you edit again.' };
+
+export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
+  const { planner, error, status, update, updateMeta, flush } = usePlanner(pid);
+  const [navOpen, setNavOpen] = useState(false);
+  const t = useCallback((s) => (typeof s === 'string' && planner ? s.replace(/\{A\}/g, planner.nameA || 'Partner 1').replace(/\{B\}/g, planner.nameB || 'Partner 2') : s), [planner]);
+  useEffect(() => { setNavOpen(false); }, [sectionId]);
+  useEffect(() => {
+    if (planner) document.title = `${planner.nameA} & ${planner.nameB} · Wedding Planner`;
+  }, [planner]);
+
+  if (error) {
+    return (
+      <div className="center-page">
+        <Logo />
+        <p>{error === 'permission-denied' || error === 'not-found' ? 'This planner was not found, or you do not have access to it.' : `Something went wrong (${error}).`}</p>
+        <a className="btn" href="#/">Back to my planners</a>
+      </div>
+    );
+  }
+  if (!planner) return <div className="center-page"><Logo /><p className="muted">Opening your planner…</p></div>;
+
+  const section = SECTIONS.find((s) => s.id === sectionId);
+  const data = planner.data || {};
+
+  return (
+    <div className="app">
+      <aside className={`sidebar ${navOpen ? 'open' : ''}`}>
+        <Logo small />
+        <a className={`couple ${sectionId === 'home' ? 'active' : ''}`} href={`#/p/${pid}`}>
+          <span className="names">{planner.nameA} &amp; {planner.nameB}</span>
+          <span className="muted">{planner.weddingDate ? new Date(`${planner.weddingDate}T12:00`).toLocaleDateString(undefined, { dateStyle: 'long' }) : 'Overview'}</span>
+        </a>
+        <nav>
+          {SECTIONS.map((s) => {
+            const p = sectionProgress(s, data);
+            return (
+              <a key={s.id} href={`#/p/${pid}/${s.id}`} className={s.id === sectionId ? 'active' : ''}>
+                <span className="num">{s.kicker}</span>
+                <span className="label">{s.title}</span>
+                <span className={`dot ${p >= 0.99 ? 'full' : p > 0 ? 'some' : ''}`} aria-label={`${Math.round(p * 100)}% started`} />
+              </a>
+            );
+          })}
+        </nav>
+        <div className="side-foot">
+          <a href={`#/p/${pid}/settings`} className={sectionId === 'settings' ? 'active' : ''}>Settings &amp; sharing</a>
+          {isStudio && <a href="#/studio">Studio view</a>}
+          <button type="button" className="link-btn" onClick={async () => { await flush(); signOut(auth); }}>Sign out</button>
+        </div>
+      </aside>
+      {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
+
+      <div className="main">
+        <header className="mainbar">
+          <button type="button" className="menu-btn" onClick={() => setNavOpen(true)} aria-label="Open menu">☰</button>
+          <span className={`save-status ${status}`} role="status">{STATUS[status]}</span>
+          <button type="button" className="link-btn print-btn" onClick={() => window.print()}>Print</button>
+        </header>
+
+        {sectionId === 'home' && <Dashboard planner={planner} pid={pid} t={t} />}
+        {sectionId === 'settings' && <Settings planner={planner} pid={pid} updateMeta={updateMeta} user={user} />}
+        {section && (
+          <main className="section" key={section.id}>
+            <div className="section-head">
+              <p className="eyebrow">Section {section.kicker}</p>
+              <h1>{section.title}</h1>
+              <p className="lede">{section.intro}</p>
+            </div>
+            {section.blocks.map((b, i) => {
+              const [s, k] = storeOf(section, b);
+              const props = { block: b, t, value: data[s]?.[k], onChange: (v) => update(s, k, v) };
+              const key = `${b.type}-${k || i}`;
+              switch (b.type) {
+                case 'fields': return <FieldsBlock key={key} {...props} />;
+                case 'notes': return <NotesBlock key={key} {...props} />;
+                case 'list': return <ListBlock key={key} {...props} />;
+                case 'checklist': return <ChecklistBlock key={key} {...props} />;
+                case 'compare': return <CompareBlock key={key} {...props} />;
+                case 'palette': return <PaletteBlock key={key} {...props} />;
+                case 'guests': return <GuestsBlock key={key} {...props} planner={planner} />;
+                case 'budget': return <BudgetBlock key={key} {...props} />;
+                case 'seating': return <SeatingBlock key={key} {...props} guests={data.guests?.list} />;
+                case 'moodboard': return <MoodboardBlock key={key} {...props} pid={pid} />;
+                default: return null;
+              }
+            })}
+            <SectionPager pid={pid} id={section.id} />
+          </main>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SectionPager({ pid, id }) {
+  const i = SECTIONS.findIndex((s) => s.id === id);
+  const prev = SECTIONS[i - 1]; const next = SECTIONS[i + 1];
+  return (
+    <nav className="pager">
+      {prev ? <a href={`#/p/${pid}/${prev.id}`}>← {prev.title}</a> : <a href={`#/p/${pid}`}>← Overview</a>}
+      {next && <a href={`#/p/${pid}/${next.id}`}>{next.title} →</a>}
+    </nav>
+  );
+}
+
+function daysUntil(date) {
+  if (!date) return null;
+  const d = new Date(`${date}T00:00`); const now = new Date(); now.setHours(0, 0, 0, 0);
+  return Math.round((d - now) / 86400000);
+}
+
+function Dashboard({ planner, pid, t }) {
+  const data = planner.data || {};
+  const days = daysUntil(planner.weddingDate);
+  const checklist = data.overview?.checklist;
+  const done = checklist ? checklist.filter((i) => i.done).length : 0;
+  const totalTasks = checklist ? checklist.length : SECTIONS.find((s) => s.id === 'overview').blocks[0].groups.reduce((a, [, items]) => a + items.length, 0);
+  const g = guestStats(data.guests?.list);
+  const b = budgetTotals(data.budget?.plan);
+  const nextTasks = (checklist || []).filter((i) => !i.done).slice(0, 5);
+
+  const upcoming = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const items = [
+      ...(data.overview?.keyDates || []).filter((r) => r.date).map((r) => ({ date: r.date, time: r.time, what: r.event, where: r.address })),
+      ...(data.overview?.appointments || []).filter((r) => r.date).map((r) => ({ date: r.date, time: r.time, what: r.service, where: r.company })),
+      ...b.upcoming.map((r) => ({ date: r.due, what: `Payment due: ${r.name}`, where: r.vendor })),
+    ];
+    return items.filter((x) => x.date >= today).sort((x, y) => (x.date + (x.time || '') < y.date + (y.time || '') ? -1 : 1)).slice(0, 6);
+  }, [data, b.upcoming]);
+
+  return (
+    <main className="section dashboard">
+      <div className="hero">
+        <p className="eyebrow">The wedding of</p>
+        <h1>{planner.nameA} <em>&amp;</em> {planner.nameB}</h1>
+        <p className="lede">
+          {planner.weddingDate ? new Date(`${planner.weddingDate}T12:00`).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : 'Your date is still to be set'}
+          {planner.location ? ` · ${planner.location}` : ''}
+        </p>
+        {days != null && days >= 0 && <p className="countdown"><strong>{days}</strong> {days === 1 ? 'day' : 'days'} to go</p>}
+        {days != null && days < 0 && <p className="countdown">Married! Congratulations.</p>}
+      </div>
+
+      <div className="stats dash-stats">
+        <a href={`#/p/${pid}/overview`}><strong>{done}/{totalTasks}</strong><span>Tasks done</span></a>
+        <a href={`#/p/${pid}/guests`}><strong>{g.total}</strong><span>Guests ({g.attending} attending)</span></a>
+        <a href={`#/p/${pid}/budget`}><strong>{b.total ? money(b.total) : '—'}</strong><span>{b.total ? `${money(b.actual || b.est)} planned` : 'Set your budget'}</span></a>
+        <a href={`#/p/${pid}/seating`}><strong>{(data.seating?.tables || []).length}</strong><span>Tables</span></a>
+      </div>
+
+      <div className="dash-cols">
+        <Block title="Coming up">
+          {upcoming.length ? (
+            <ul className="upcoming">
+              {upcoming.map((u, i) => (
+                <li key={i}><span className="date">{new Date(`${u.date}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{u.time ? ` · ${u.time}` : ''}</span><span>{u.what}</span><span className="muted">{u.where}</span></li>
+              ))}
+            </ul>
+          ) : <p className="muted">Add key dates, appointments and payment due dates and they will show up here.</p>}
+        </Block>
+        <Block title="Next on your list">
+          {nextTasks.length ? (
+            <ul className="next-tasks">{nextTasks.map((x) => <li key={x.id}><span className="muted">{x.g}</span> {x.text}</li>)}</ul>
+          ) : <p className="muted"><a href={`#/p/${pid}/overview`}>Open your planning checklist</a> to get started.</p>}
+        </Block>
+      </div>
+
+      <h2 className="sec-title">Your planner</h2>
+      <div className="section-grid">
+        {SECTIONS.map((s) => {
+          const p = sectionProgress(s, data);
+          return (
+            <a key={s.id} href={`#/p/${pid}/${s.id}`} className="section-card">
+              <span className="num">{s.kicker}</span>
+              <span className="title">{s.title}</span>
+              <span className="progress"><span style={{ width: `${Math.round(p * 100)}%` }} /></span>
+            </a>
+          );
+        })}
+      </div>
+    </main>
+  );
+}
+
+function Settings({ planner, pid, updateMeta, user }) {
+  const [form, setForm] = useState({ nameA: planner.nameA, nameB: planner.nameB, weddingDate: planner.weddingDate || '', location: planner.location || '' });
+  const [saved, setSaved] = useState(false);
+  const link = `${window.location.origin}${window.location.pathname}#/join/${planner.joinCode}`;
+  const f = (k) => ({ value: form[k], onChange: (e) => { setForm({ ...form, [k]: e.target.value }); setSaved(false); } });
+  const backup = () => {
+    const blob = new Blob([JSON.stringify({ ...planner, exportedAt: new Date().toISOString() }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `wedding-planner-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  };
+  return (
+    <main className="section">
+      <div className="section-head"><p className="eyebrow">Settings</p><h1>Settings &amp; sharing</h1></div>
+      <Block title="Your wedding">
+        <form className="form-grid" onSubmit={async (e) => { e.preventDefault(); await updateMeta(form); setSaved(true); }}>
+          <label className="fld"><span className="lbl">First name</span><input className="in" required {...f('nameA')} /></label>
+          <label className="fld"><span className="lbl">Partner’s first name</span><input className="in" required {...f('nameB')} /></label>
+          <label className="fld"><span className="lbl">Wedding date</span><input className="in" type="date" {...f('weddingDate')} /></label>
+          <label className="fld"><span className="lbl">Where</span><input className="in" {...f('location')} /></label>
+          <div className="wide"><button className="btn" type="submit">Save</button> {saved && <span className="muted">Saved</span>}</div>
+        </form>
+      </Block>
+      <Block title="Invite your partner" hint="Share this link or code. Once they create an account, they can see and edit everything with you, in real time.">
+        <p className="invite-code">{planner.joinCode}</p>
+        <div className="row-btns">
+          <button type="button" className="btn ghost" onClick={() => navigator.clipboard?.writeText(link)}>Copy invite link</button>
+        </div>
+        <p className="muted small">People with access: {(planner.memberEmails || []).filter(Boolean).join(', ')}</p>
+      </Block>
+      <Block title="Your data">
+        <div className="row-btns">
+          <button type="button" className="btn ghost" onClick={backup}>Download a backup</button>
+          {planner.ownerUid === user.uid && (
+            <button
+              type="button" className="link-btn danger"
+              onClick={async () => { if (window.prompt('This permanently deletes your planner for both of you. Type DELETE to confirm.') === 'DELETE') { await deletePlanner(pid, planner.joinCode); go('/'); } }}
+            >Delete planner</button>
+          )}
+        </div>
+      </Block>
+    </main>
+  );
+}
