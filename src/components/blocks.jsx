@@ -65,7 +65,7 @@ export function ListBlock({ block, value, onChange, t }) {
     return (
       <Block title={t(block.title)} hint={block.hint} actions={actions} summary={summary}>
         <MobileRows
-          rows={rows} cols={block.cols} t={t} onEdit={edit} onDelete={del} onMove={block.layout === 'cards' ? null : move}
+          rows={rows} cols={block.cols} t={t} onEdit={edit} onDelete={del} onMove={move}
           onAdd={add} addLabel={block.add || 'Add a row'} inline={block.cols.filter((c) => c.type === 'check').map((c) => c.k).slice(0, 1)}
         />
         {moneyCols.length > 0 && rows.length > 0 && <p className="mrow-total">Total {moneyCols.map((c) => `${t(c.label)}: ${money(sum(rows, c.k))}`).join(' · ')}</p>}
@@ -79,7 +79,7 @@ export function ListBlock({ block, value, onChange, t }) {
         <div className="cards">
           {rows.map((r, i) => (
             <div className="card" key={r.id}>
-              <div className="card-tools"><IconBtn label="Remove" onClick={() => del(i)}>×</IconBtn></div>
+              <div className="card-tools"><IconBtn label="Move earlier" onClick={() => move(i, -1)}>←</IconBtn><IconBtn label="Move later" onClick={() => move(i, 1)}>→</IconBtn><IconBtn label="Remove" onClick={() => del(i)}>×</IconBtn></div>
               {block.cols.map((c) => (
                 <label key={c.k} className="fld">
                   <span className="lbl">{t(c.label)}</span>
@@ -114,6 +114,7 @@ export function ListBlock({ block, value, onChange, t }) {
                 ))}
                 <td className="col-tools">
                   <IconBtn label="Move up" onClick={() => move(i, -1)}>↑</IconBtn>
+                  <IconBtn label="Move down" onClick={() => move(i, 1)}>↓</IconBtn>
                   <IconBtn label="Remove row" onClick={() => del(i)}>×</IconBtn>
                 </td>
               </tr>
@@ -152,7 +153,22 @@ export function ChecklistBlock({ block, value, onChange, t, timeline }) {
   }, [items, block.groups, t]);
   const [adding, setAdding] = useState({});
   const [hideDone, setHideDone] = useState(false);
+  const [reorder, setReorder] = useState(false);
   const done = items.filter((i) => i.done).length;
+  // Move a task up/down within its stage, or into another stage (kept at the end).
+  const moveItem = (id, dir) => {
+    const it = items.find((x) => x.id === id);
+    const same = items.filter((x) => x.g === it.g);
+    const j = same.findIndex((x) => x.id === id) + dir;
+    if (j < 0 || j >= same.length) return;
+    const other = same[j];
+    const a = items.indexOf(it); const b = items.indexOf(other);
+    const next = [...items]; next[a] = other; next[b] = it; onChange(next);
+  };
+  const moveToGroup = (id, g) => {
+    const it = items.find((x) => x.id === id);
+    onChange([...items.filter((x) => x.id !== id), { ...it, g }]);
+  };
   const set = (next) => onChange(next);
 
   return (
@@ -163,6 +179,7 @@ export function ChecklistBlock({ block, value, onChange, t, timeline }) {
         <>
           <span className="pill">{done} / {items.length}</span>
           <button type="button" className="link-btn" onClick={() => setHideDone(!hideDone)}>{hideDone ? 'Show done' : 'Hide done'}</button>
+          {items.length > 1 && <button type="button" className={`link-btn ${reorder ? 'on' : ''}`} onClick={() => setReorder(!reorder)} aria-pressed={reorder}>{reorder ? 'Done reordering' : 'Reorder'}</button>}
         </>
       )}
     >
@@ -204,7 +221,17 @@ export function ChecklistBlock({ block, value, onChange, t, timeline }) {
                     </label>
                     <input className="in bare" value={it.text} aria-label="Task" onChange={(e) => set(items.map((x) => (x.id === it.id ? { ...x, text: e.target.value } : x)))} />
                     {it.status === 'doing' && !it.done && <span className="doing-tag">In progress</span>}
-                    <IconBtn label="Remove" className="ghost" onClick={() => set(items.filter((x) => x.id !== it.id))}>×</IconBtn>
+                    {reorder ? (
+                      <span className="move-btns">
+                        <IconBtn label="Move up" onClick={() => moveItem(it.id, -1)}>↑</IconBtn>
+                        <IconBtn label="Move down" onClick={() => moveItem(it.id, 1)}>↓</IconBtn>
+                        {groups.length > 1 && (
+                          <select className="in move-stage" value={it.g} onChange={(e) => moveToGroup(it.id, e.target.value)} aria-label="Move to stage">
+                            {groups.map((x) => <option key={x} value={x}>{stageLabel(x)}</option>)}
+                          </select>
+                        )}
+                      </span>
+                    ) : <IconBtn label="Remove" className="ghost" onClick={() => set(items.filter((x) => x.id !== it.id))}>×</IconBtn>}
                   </li>
                 ))}
               </ul>

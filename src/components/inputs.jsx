@@ -73,7 +73,7 @@ export const openBus = new EventTarget(); // 'set' events: { detail: { ids, open
 export function Block({ title, children, actions, hint, id, summary, fixed, sub }) {
   const ctx = useContext(BlockCtx);
   const mobile = useIsMobile();
-  const key = ctx && !fixed ? `${ctx.sectionId}:${ctx.index}${sub ? `-${sub}` : ''}` : null;
+  const key = ctx && !fixed ? `${ctx.sectionId}:${ctx.bid ?? ctx.index}${sub ? `-${sub}` : ''}` : null;
   const [open, setOpen] = useState(() => {
     if (!key) return true;
     const saved = readOpen()[key];
@@ -103,7 +103,14 @@ export function Block({ title, children, actions, hint, id, summary, fixed, sub 
           <div className="block-actions" onClick={(e) => e.stopPropagation()}>
             {collapsible && !open && summary ? <span className="pill">{summary}</span> : null}
             {(!collapsible || open) && actions}
-            {collapsible && open && ctx?.onHide && !sub && (
+            {collapsible && open && ctx?.onMove && !sub && (
+              <span className="move-btns">
+                <button type="button" className="icon-btn" disabled={!ctx.canUp} onClick={() => ctx.onMove(-1)} aria-label="Move this part up" title="Move up">↑</button>
+                <button type="button" className="icon-btn" disabled={!ctx.canDown} onClick={() => ctx.onMove(1)} aria-label="Move this part down" title="Move down">↓</button>
+              </span>
+            )}
+            {collapsible && open && ctx?.onDelete && !sub && <ConfirmBtn label="Delete" confirm="Delete this part?" onConfirm={ctx.onDelete} />}
+            {collapsible && open && ctx?.onHide && !sub && !ctx.onDelete && (
               <button type="button" className="link-btn hide-btn" onClick={() => ctx.onHide()} title="Hide this part. Nothing is deleted; bring it back at the bottom of the section or in Customize.">Hide</button>
             )}
           </div>
@@ -117,6 +124,15 @@ export function Block({ title, children, actions, hint, id, summary, fixed, sub 
       )}
     </section>
   );
+}
+
+// Two-step delete without a browser dialog: first tap asks, second confirms.
+export function ConfirmBtn({ label = 'Delete', confirm = 'Sure?', onConfirm, className = 'link-btn' }) {
+  const [ask, setAsk] = useState(false);
+  useEffect(() => { if (!ask) return undefined; const id = setTimeout(() => setAsk(false), 4000); return () => clearTimeout(id); }, [ask]);
+  return ask
+    ? <span className="confirm"><span className="muted small">{confirm}</span> <button type="button" className={`${className} danger`} onClick={() => { setAsk(false); onConfirm(); }}>Yes, delete</button> <button type="button" className={className} onClick={() => setAsk(false)}>Keep</button></span>
+    : <button type="button" className={className} onClick={() => setAsk(true)}>{label}</button>;
 }
 
 export function IconBtn({ label, onClick, children, className = '' }) {
@@ -165,6 +181,7 @@ export function MobileRows({ rows, cols, t = (x) => x, onEdit, onDelete, onMove,
                 ))}
                 <div className="row-btns">
                   {onMove && <button type="button" className="link-btn" onClick={() => onMove(i, -1)}>Move up</button>}
+                  {onMove && <button type="button" className="link-btn" onClick={() => onMove(i, 1)}>Move down</button>}
                   <button type="button" className="link-btn danger" onClick={() => { onDelete(i); setOpenId(null); }}>Remove</button>
                   <button type="button" className="link-btn" onClick={() => setOpenId(null)}>Done</button>
                 </div>

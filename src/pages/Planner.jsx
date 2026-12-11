@@ -3,7 +3,7 @@ import { celebrateBig, setSound, soundOn } from '../lib/celebrate.js';
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
 import { deletePlanner, usePlanner } from '../lib/store.js';
-import { SECTIONS, blockId, blockTitle, hiddenOf, isBlockHidden, visibleSections } from '../sections.js';
+import { SECTIONS, SECTION_PRESETS, CUSTOM_PART_TYPES, blockId, blockTitle, hiddenOf, isBlockHidden, makeCustomPart, newSectionId, sectionsOf, visibleSections } from '../sections.js';
 import { Logo } from '../components/Logo.jsx';
 import { planTimeline } from '../lib/timeline.js';
 import { seedChecklist, ChecklistBlock, CompareBlock, FieldsBlock, ListBlock, NotesBlock, PaletteBlock } from '../components/blocks.jsx';
@@ -11,13 +11,14 @@ import { GuestsBlock, guestStats } from '../components/Guests.jsx';
 import { BudgetBlock, budgetTotals } from '../components/Budget.jsx';
 import { SeatingBlock } from '../components/Seating.jsx';
 import { MoodboardBlock } from '../components/Moodboard.jsx';
-import { Block, BlockCtx, money, openBus, useIsMobile } from '../components/inputs.jsx';
+import { AutoTextarea, Block, BlockCtx, ConfirmBtn, money, openBus, useIsMobile } from '../components/inputs.jsx';
 import { AestheticBlock } from '../components/Aesthetic.jsx';
 import Board from './Board.jsx';
 import { go } from '../lib/route.js';
 
 // Where each block's data lives: data[section][key].
 const storeOf = (section, block) => {
+  if (block.custom) return [section.id, block.k];
   if (block.type === 'guests') return ['guests', 'list'];
   if (block.type === 'budget') return ['budget', 'plan'];
   if (block.type === 'seating') return ['seating', 'tables'];
@@ -88,17 +89,19 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
   }
   if (!planner) return <div className="center-page"><Logo /><p className="muted">Opening your planner…</p></div>;
 
-  const section = SECTIONS.find((s) => s.id === sectionId);
   const data = planner.data || {};
   const hidden = hiddenOf(data);
+  const allSections = sectionsOf(data);
   const shownSections = visibleSections(data);
-  const hiddenCount = SECTIONS.length - shownSections.length;
+  const section = shownSections.find((s) => s.id === sectionId) || allSections.find((s) => s.id === sectionId);
+  const hiddenCount = allSections.length - shownSections.length;
+  const mine = makeCustomizer(data, update, allSections);
   const setHidden = (kind, key, on) => {
     const next = { sections: { ...hidden.sections }, blocks: { ...hidden.blocks } };
     if (on) next[kind][key] = true; else delete next[kind][key];
     update('prefs', 'hidden', next);
   };
-  const ctxHide = { hidden, setHidden, showAll: () => update('prefs', 'hidden', { sections: {}, blocks: {} }) };
+  const ctxHide = { hidden, setHidden, showAll: () => update('prefs', 'hidden', { sections: {}, blocks: {} }), mine, allSections };
 
   return (
     <div className="app">
@@ -122,7 +125,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
           })}
         </nav>
         <div className="side-foot">
-          <a href={`#/p/${pid}/customize`} className={sectionId === 'customize' ? 'active' : ''}>Customize sections{hiddenCount ? ` (${hiddenCount} hidden)` : ''}</a>
+          <a href={`#/p/${pid}/customize`} className={sectionId === 'customize' ? 'active' : ''}>Reorder &amp; customize{hiddenCount ? ` (${hiddenCount} hidden)` : ''}</a>
           <a href={`#/p/${pid}/settings`} className={sectionId === 'settings' ? 'active' : ''}>Settings &amp; sharing</a>
           {isStudio && <a href="#/studio">Studio view</a>}
           <button type="button" className="link-btn" onClick={async () => { await flush(); signOut(auth); }}>Sign out</button>
@@ -148,10 +151,22 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
             <div className="section-head">
               <div className="section-head-top">
                 <p className="eyebrow">Section {section.kicker}</p>
-                {!hidden.sections[section.id] && <button type="button" className="link-btn" onClick={() => { setHidden('sections', section.id, true); go(`/p/${pid}`); }} title="Hide this section from your planner. Nothing is deleted.">Hide section</button>}
+                <span className="row-btns">
+                  {section.custom && <ConfirmBtn label="Delete section" confirm="Delete this section and everything in it?" onConfirm={() => { mine.deleteSection(section.id); go(`/p/${pid}`); }} />}
+                  {!hidden.sections[section.id] && <button type="button" className="link-btn" onClick={() => { setHidden('sections', section.id, true); go(`/p/${pid}`); }} title="Hide this section from your planner. Nothing is deleted.">Hide section</button>}
+                </span>
               </div>
-              <h1>{section.title}</h1>
-              <p className="lede">{section.intro}</p>
+              {section.custom ? (
+                <>
+                  <input className="h1-in" value={section.title} placeholder="Name this section" aria-label="Section name" onChange={(e) => mine.renameSection(section.id, { title: e.target.value })} />
+                  <AutoTextarea className="in bare lede-in" minRows={1} value={section.intro} placeholder="A line about what this section is for (optional)" onChange={(v) => mine.renameSection(section.id, { intro: v })} />
+                </>
+              ) : (
+                <>
+                  <h1>{section.title}</h1>
+                  <p className="lede">{section.intro}</p>
+                </>
+              )}
             </div>
             {hidden.sections[section.id] && (
               <div className="hidden-banner">
@@ -160,13 +175,22 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
               </div>
             )}
             <SectionJump section={section} t={t} data={data} />
+            {section.custom && !section.blocks.length && <p className="empty-note muted">Your own section. Add a checklist, a list or notes below to get started.</p>}
             {section.blocks.map((b, i) => {
               if (isBlockHidden(data, section.id, b)) return null;
+              const shownIds = section.blocks.filter((x) => !isBlockHidden(data, section.id, x)).map(blockId);
               const [s, k] = storeOf(section, b);
               const props = { block: b, t, timeline, value: data[s]?.[k], onChange: (v) => update(s, k, v) };
               const key = `${b.type}-${k || i}`;
               const hideKey = `${section.id}:${blockId(b)}`;
-              return <BlockCtx.Provider key={key} value={{ sectionId: section.id, index: i, onHide: () => setHidden('blocks', hideKey, true) }}>{(() => { switch (b.type) {
+              const bid = blockId(b);
+              const ctx = {
+                sectionId: section.id, index: i, bid, onHide: () => setHidden('blocks', hideKey, true),
+                onMove: (dir) => mine.moveBlock(section, bid, dir, shownIds),
+                canUp: shownIds[0] !== bid, canDown: shownIds[shownIds.length - 1] !== bid,
+                onDelete: b.custom ? () => mine.deletePart(section.id, b.k) : null,
+              };
+              return <BlockCtx.Provider key={key} value={ctx}>{(() => { switch (b.type) {
                 case 'fields': return <FieldsBlock key={key} {...props} />;
                 case 'notes': return <NotesBlock key={key} {...props} />;
                 case 'list': return <ListBlock key={key} {...props} />;
@@ -175,13 +199,17 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
                 case 'palette': return <PaletteBlock key={key} {...props} />;
                 case 'guests': return <GuestsBlock key={key} {...props} planner={planner} />;
                 case 'budget': return <BudgetBlock key={key} {...props} />;
-                case 'seating': return <SeatingBlock key={key} {...props} guests={data.guests?.list} />;
+                case 'seating': {
+                  const own = section.custom || b.custom ? section.blocks.find((x) => x.custom && x.type === 'guests') : null;
+                  return <SeatingBlock key={key} {...props} ownGuests={!!own} guests={own ? data[section.id]?.[own.k] : data.guests?.list} />;
+                }
                 case 'moodboard': return <MoodboardBlock key={key} {...props} pid={pid} />;
                 case 'aesthetic': return <AestheticBlock key={key} pid={pid} data={data.inspiration} update={update} />;
                 default: return null;
               } })()}</BlockCtx.Provider>;
             })}
             <HiddenParts section={section} data={data} t={t} setHidden={setHidden} />
+            <AddPart onAdd={(type, title) => mine.addPart(section.id, type, title)} />
             <SectionPager pid={pid} id={section.id} list={shownSections} />
           </main>
         )}
@@ -205,64 +233,176 @@ function HiddenParts({ section, data, t, setHidden }) {
   );
 }
 
-function Customize({ pid, t, hidden, setHidden, showAll }) {
+// Couples' own order, sections and parts. Everything lives in data.prefs, so it
+// syncs to a partner and costs nothing extra (still one document per couple).
+const moveIn = (ids, id, dir, among = ids) => {
+  const vi = among.indexOf(id); const target = among[vi + dir];
+  if (vi < 0 || target == null) return ids;
+  const next = ids.filter((x) => x !== id);
+  const ti = next.indexOf(target);
+  next.splice(dir > 0 ? ti + 1 : ti, 0, id);
+  return next;
+};
+function makeCustomizer(data, update, allSections) {
+  const p = data.prefs || {};
+  const custom = p.custom || [];
+  const extra = p.extra || {};
+  return {
+    setOrder: (ids) => update('prefs', 'order', ids),
+    moveSection: (id, dir) => update('prefs', 'order', moveIn(allSections.map((s) => s.id), id, dir)),
+    moveBlock: (section, bid, dir, among) => update('prefs', 'blockOrder', { ...(p.blockOrder || {}), [section.id]: moveIn(section.blocks.map(blockId), bid, dir, among) }),
+    setBlockOrder: (secId, ids) => update('prefs', 'blockOrder', { ...(p.blockOrder || {}), [secId]: ids }),
+    addSection: (title, presetId = 'blank') => {
+      const id = newSectionId();
+      const preset = SECTION_PRESETS.find((x) => x.id === presetId) || SECTION_PRESETS[0];
+      update('prefs', 'custom', [...custom, { id, title: title || (preset.id === 'event' ? 'Our other ceremony' : 'My section'), intro: '' }]);
+      if (preset.parts.length) update('prefs', 'extra', { ...extra, [id]: preset.parts.map(([type, name]) => makeCustomPart(type, name)) });
+      return id;
+    },
+    renameSection: (id, patch) => update('prefs', 'custom', custom.map((c) => (c.id === id ? { ...c, ...patch } : c))),
+    deleteSection: (id) => update('prefs', 'custom', custom.filter((c) => c.id !== id)),
+    addPart: (secId, type, title) => update('prefs', 'extra', { ...extra, [secId]: [...(extra[secId] || []), makeCustomPart(type, title)] }),
+    renamePart: (secId, k, title) => update('prefs', 'extra', { ...extra, [secId]: (extra[secId] || []).map((b) => (b.k === k ? { ...b, title } : b)) }),
+    deletePart: (secId, k) => update('prefs', 'extra', { ...extra, [secId]: (extra[secId] || []).filter((b) => b.k !== k) }),
+  };
+}
+
+function AddPart({ onAdd }) {
+  const [open, setOpen] = useState(false);
+  const [type, setType] = useState('checklist');
+  const [title, setTitle] = useState('');
+  if (!open) return <button type="button" className="add-part-btn" onClick={() => setOpen(true)}>+ Add your own part to this section</button>;
+  return (
+    <form className="add-part" onSubmit={(e) => { e.preventDefault(); onAdd(type, title.trim()); setTitle(''); setOpen(false); }}>
+      <p className="lbl">Add your own part</p>
+      <div className="part-types" role="radiogroup" aria-label="Kind of part">
+        {CUSTOM_PART_TYPES.map((x) => (
+          <button type="button" role="radio" aria-checked={type === x.type} key={x.type} className={type === x.type ? 'on' : ''} onClick={() => setType(x.type)}>
+            <strong>{x.label}</strong><span>{x.hint}</span>
+          </button>
+        ))}
+      </div>
+      <div className="add-part-row">
+        <input className="in" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Name it, e.g. Welcome bags" aria-label="Part name" />
+        <button className="btn" type="submit">Add</button>
+        <button type="button" className="link-btn" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function Customize({ pid, t, hidden, setHidden, showAll, mine, allSections }) {
   const [open, setOpen] = useState(null);
+  const [drag, setDrag] = useState(null);
+  const [over, setOver] = useState(null);
+  const [newTitle, setNewTitle] = useState('');
+  const [preset, setPreset] = useState('event');
+  useEffect(() => {
+    if (!sessionStorage.getItem('rj-add-section')) return;
+    sessionStorage.removeItem('rj-add-section');
+    const el = document.getElementById('add-section');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); el?.querySelector('input')?.focus({ preventScroll: true });
+  }, []);
   const anyHidden = Object.keys(hidden.sections).length + Object.keys(hidden.blocks).length;
+  const ids = allSections.map((s) => s.id);
+  const drop = (target) => {
+    if (!drag || drag === target) return;
+    const next = ids.filter((x) => x !== drag);
+    next.splice(next.indexOf(target) + (ids.indexOf(drag) < ids.indexOf(target) ? 1 : 0), 0, drag);
+    mine.setOrder(next); setDrag(null); setOver(null);
+  };
   return (
     <main className="section">
       <div className="section-head">
         <p className="eyebrow">Your planner, your way</p>
-        <h1>Customize sections</h1>
-        <p className="lede">Hide anything you won’t need, so your planner only shows what matters to you. Nothing is deleted: switch it back on any time and everything you wrote is still there.</p>
+        <h1>Reorder &amp; customize</h1>
+        <p className="lede">Put sections in the order that suits you, hide what you won’t need, and add your own. Hiding never deletes anything: switch it back on any time and everything you wrote is still there.</p>
       </div>
-      {anyHidden > 0 && (
-        <div className="row-btns" style={{ marginTop: '-1rem', marginBottom: '1.2rem' }}>
-          <button type="button" className="btn ghost" onClick={showAll}>Show everything again</button>
-        </div>
-      )}
+      <div className="row-btns cz-top">
+        {anyHidden > 0 && <button type="button" className="btn ghost" onClick={showAll}>Show everything again</button>}
+      </div>
       <ul className="customize">
-        {SECTIONS.map((s) => {
+        {allSections.map((s, si) => {
           const secHidden = !!hidden.sections[s.id];
           const parts = s.blocks.filter((b) => b.title || ['aesthetic', 'seating', 'guests'].includes(b.type));
+          const partIds = parts.map(blockId);
           const partsHidden = parts.filter((b) => hidden.blocks[`${s.id}:${blockId(b)}`]).length;
           return (
-            <li key={s.id} className={secHidden ? 'off' : ''}>
+            <li
+              key={s.id} className={`${secHidden ? 'off' : ''} ${over === s.id && drag !== s.id ? 'drop-here' : ''} ${drag === s.id ? 'dragging' : ''}`}
+              draggable={open !== s.id} onDragStart={(e) => { setDrag(s.id); e.dataTransfer.effectAllowed = 'move'; }}
+              onDragOver={(e) => { if (drag) { e.preventDefault(); setOver(s.id); } }} onDragLeave={() => setOver(null)}
+              onDrop={(e) => { e.preventDefault(); drop(s.id); }} onDragEnd={() => { setDrag(null); setOver(null); }}
+            >
               <div className="cz-row">
+                <span className="grip" aria-hidden="true" title="Drag to reorder">⋮⋮</span>
                 <label className="switch">
-                  <input type="checkbox" checked={!secHidden} onChange={(e) => setHidden('sections', s.id, !e.target.checked)} />
+                  <input type="checkbox" checked={!secHidden} onChange={(e) => setHidden('sections', s.id, !e.target.checked)} aria-label={`Show ${s.title}`} />
                   <span />
                 </label>
-                <span className="num">{s.kicker}</span>
-                <a className="cz-title" href={`#/p/${pid}/${s.id}`}>{s.title}</a>
-                <span className="muted small">{secHidden ? 'Hidden' : partsHidden ? `${partsHidden} part${partsHidden > 1 ? 's' : ''} hidden` : ''}</span>
-                {parts.length > 1 && <button type="button" className="link-btn" onClick={() => setOpen(open === s.id ? null : s.id)}>{open === s.id ? 'Done' : 'Parts'}</button>}
+                <a className="cz-title" href={`#/p/${pid}/${s.id}`}>{s.title}{s.custom && <span className="mine-tag">Yours</span>}</a>
+                <span className="muted small cz-status">{secHidden ? 'Hidden' : partsHidden ? `${partsHidden} part${partsHidden > 1 ? 's' : ''} hidden` : ''}</span>
+                <button type="button" className="link-btn" onClick={() => setOpen(open === s.id ? null : s.id)}>{open === s.id ? 'Done' : 'Parts'}</button>
+                <span className="move-btns">
+                  <button type="button" className="icon-btn" disabled={si === 0} onClick={() => mine.moveSection(s.id, -1)} aria-label={`Move ${s.title} up`}>↑</button>
+                  <button type="button" className="icon-btn" disabled={si === allSections.length - 1} onClick={() => mine.moveSection(s.id, 1)} aria-label={`Move ${s.title} down`}>↓</button>
+                </span>
               </div>
               {open === s.id && (
-                <ul className="cz-parts">
-                  {parts.map((b) => {
-                    const k = `${s.id}:${blockId(b)}`;
-                    return (
-                      <li key={k}>
-                        <label className="switch small">
-                          <input type="checkbox" checked={!hidden.blocks[k]} disabled={secHidden} onChange={(e) => setHidden('blocks', k, !e.target.checked)} />
-                          <span />
-                        </label>
-                        <span>{t(blockTitle(b))}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <div className="cz-parts-wrap">
+                  {parts.length ? (
+                    <ul className="cz-parts">
+                      {parts.map((b, bi) => {
+                        const k = `${s.id}:${blockId(b)}`;
+                        const reorder = (dir) => mine.setBlockOrder(s.id, moveIn(s.blocks.map(blockId), blockId(b), dir, partIds));
+                        return (
+                          <li key={k}>
+                            <label className="switch small">
+                              <input type="checkbox" checked={!hidden.blocks[k]} disabled={secHidden} onChange={(e) => setHidden('blocks', k, !e.target.checked)} aria-label={`Show ${t(blockTitle(b))}`} />
+                              <span />
+                            </label>
+                            {b.custom
+                              ? <input className="in bare cz-part-name" value={b.title} onChange={(e) => mine.renamePart(s.id, b.k, e.target.value)} aria-label="Part name" />
+                              : <span className="cz-part-name">{t(blockTitle(b))}</span>}
+                            {b.custom && <ConfirmBtn label="Delete" confirm="Delete?" onConfirm={() => mine.deletePart(s.id, b.k)} />}
+                            <span className="move-btns">
+                              <button type="button" className="icon-btn" disabled={bi === 0} onClick={() => reorder(-1)} aria-label="Move up">↑</button>
+                              <button type="button" className="icon-btn" disabled={bi === parts.length - 1} onClick={() => reorder(1)} aria-label="Move down">↓</button>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : <p className="muted small">No parts yet.</p>}
+                  <AddPart onAdd={(type, title) => mine.addPart(s.id, type, title)} />
+                  {s.custom && <div className="cz-delete"><ConfirmBtn label="Delete this section" confirm="Delete this section and everything in it?" onConfirm={() => mine.deleteSection(s.id)} /></div>}
+                </div>
               )}
             </li>
           );
         })}
       </ul>
+      <form className="add-section" id="add-section" onSubmit={(e) => { e.preventDefault(); const id = mine.addSection(newTitle.trim(), preset); setNewTitle(''); go(`/p/${pid}/${id}`); }}>
+        <p className="lbl">Something we haven’t covered? Add your own section</p>
+        <p className="muted small">Use every tool in the planner: checklists, budgets, guest lists, seating, schedules, mood boards and more. Great for a traditional ceremony on another day, a welcome party or a honeymoon.</p>
+        <div className="part-types presets" role="radiogroup" aria-label="Start from">
+          {SECTION_PRESETS.map((x) => (
+            <button type="button" role="radio" aria-checked={preset === x.id} key={x.id} className={preset === x.id ? 'on' : ''} onClick={() => setPreset(x.id)}>
+              <strong>{x.label}</strong><span>{x.hint}</span>
+            </button>
+          ))}
+        </div>
+        <div className="add-part-row">
+          <input className="in" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Name your own section, e.g. Welcome party" aria-label="New section name" />
+          <button className="btn" type="submit">Add a section</button>
+        </div>
+      </form>
     </main>
   );
 }
 
 function SectionJump({ section, t, data }) {
-  const titled = section.blocks.map((b, i) => ({ i, b, title: b.title || (b.type === 'aesthetic' ? 'Your aesthetic' : b.type === 'seating' ? 'Seating chart' : b.type === 'budget' ? 'Budget' : '') })).filter((x) => x.title && !isBlockHidden(data, section.id, x.b));
+  const titled = section.blocks.map((b) => ({ i: blockId(b), b, title: b.title || (b.type === 'aesthetic' ? 'Your aesthetic' : b.type === 'seating' ? 'Seating chart' : b.type === 'budget' ? 'Budget' : '') })).filter((x) => x.title && !isBlockHidden(data, section.id, x.b));
   if (titled.length < 3) return null;
   const go = (i) => {
     openBus.dispatchEvent(new CustomEvent('set', { detail: { ids: [`${section.id}:${i}`], open: true } }));
@@ -297,7 +437,7 @@ function TabBar({ pid, sectionId, openMenu }) {
   );
 }
 
-function SectionPager({ pid, id, list = SECTIONS }) {
+function SectionPager({ pid, id, list }) {
   const i = list.findIndex((s) => s.id === id);
   const prev = i >= 0 ? list[i - 1] : null; const next = i >= 0 ? list[i + 1] : null;
   return (
@@ -377,7 +517,7 @@ function Dashboard({ planner, pid, t, timeline }) {
         </Block>
       </div>
 
-      <h2 className="sec-title">Your planner <span className="sec-links"><a className="link-btn" href={`#/p/${pid}/customize`}>Customize{SECTIONS.length - visibleSections(data).length ? ` (${SECTIONS.length - visibleSections(data).length} hidden)` : ''}</a><a className="link-btn" href={`#/p/${pid}/board`}>Board view</a></span></h2>
+      <h2 className="sec-title">Your planner <span className="sec-links"><a className="link-btn" href={`#/p/${pid}/customize`}>Reorder &amp; customize{sectionsOf(data).length - visibleSections(data).length ? ` (${sectionsOf(data).length - visibleSections(data).length} hidden)` : ''}</a><a className="link-btn" href={`#/p/${pid}/customize`} onClick={() => sessionStorage.setItem('rj-add-section', '1')}>+ Add a section</a><a className="link-btn" href={`#/p/${pid}/board`}>Board view</a></span></h2>
       <div className="section-grid">
         {visibleSections(data).map((s) => {
           const p = sectionProgress(s, data);

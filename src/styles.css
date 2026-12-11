@@ -627,3 +627,52 @@ table.grid td.col-text .in { min-width: 7rem; }
 .check-group .stage-dates { flex-basis: 100%; font-family: 'Jost', sans-serif; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted, #5E5850); font-weight: 300; }
 .check-group .now-tag { font-family: 'Jost', sans-serif; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: #fff; background: #72403E; border-radius: 999px; padding: 2px 9px; }
 .check-group.is-now { border-left: 2px solid #72403E; padding-left: 12px; }
+
+/* ── v6: reorder + couples' own sections and parts ───────── */
+.customize .cz-row { grid-template-columns: auto auto 1fr auto auto auto; }
+.customize > li[draggable] { cursor: grab; }
+.customize > li.dragging { opacity: .45; }
+.customize > li.drop-here { box-shadow: inset 0 2px 0 var(--accent); }
+.grip { color: var(--stone); letter-spacing: -2px; font-size: 13px; user-select: none; }
+.move-btns { display: inline-flex; gap: 2px; align-items: center; }
+.move-btns .icon-btn { width: 26px; height: 26px; font-size: 15px; }
+.icon-btn:disabled { opacity: .25; cursor: default; background: none; }
+.mine-tag { margin-left: .6rem; font-family: var(--sans); font-size: 9.5px; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent-soft); background: var(--accent-soft); padding: 1px 7px; border-radius: 999px; vertical-align: middle; }
+.cz-parts-wrap { margin: 0 0 1rem 3.6rem; }
+.cz-parts-wrap .cz-parts { margin: 0 0 .6rem; }
+.cz-part-name { flex: 1; min-width: 0; }
+.cz-delete { margin-top: .6rem; }
+.cz-top { margin: -1rem 0 1.2rem; }
+.cz-top:empty { display: none; }
+.add-section { margin-top: 1.6rem; padding: 1.2rem 1rem; border: 1px dashed var(--stone); background: var(--paper); }
+.add-part-btn { display: block; width: 100%; margin: 1.2rem 0 .4rem; padding: .9rem; background: none; border: 1px dashed var(--stone); color: var(--muted); font-family: var(--sans); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; cursor: pointer; }
+.add-part-btn:hover { border-color: var(--accent); color: var(--accent); }
+.add-part { margin: 1.2rem 0 .4rem; padding: 1rem; border: 1px dashed var(--stone); background: var(--paper); }
+.add-part .seg { margin: .5rem 0 .3rem; }
+.add-part-row { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-top: .6rem; }
+.add-part-row .in { flex: 1; min-width: 12rem; }
+.confirm { display: inline-flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.link-btn.danger { color: var(--accent); }
+.link-btn.on { color: var(--accent); }
+.h1-in { width: 100%; font-family: var(--serif); font-size: clamp(2rem, 4vw, 3rem); font-weight: 400; color: var(--ink); background: none; border: 0; border-bottom: 1px dashed transparent; padding: 0; margin: .2rem 0 .3rem; }
+.h1-in:hover, .h1-in:focus { border-bottom-color: var(--stone); outline: none; }
+.lede-in { font-size: 1.05rem; color: var(--muted); width: 100%; }
+.empty-note { padding: 1rem 0; }
+.section-head-top .row-btns { display: inline-flex; gap: 1rem; margin-top: 0; }
+.move-stage { width: auto; max-width: 9.5rem; padding: 2px 4px; font-size: 12px; height: 26px; }
+.block-head .move-btns { margin-right: .2rem; }
+@media (max-width: 640px) {
+  .customize .cz-row { grid-template-columns: auto 1fr auto auto; gap: .5rem; }
+  .customize .grip, .customize .cz-status { display: none; }
+  .cz-parts-wrap { margin-left: .6rem; }
+  .customize > li[draggable] { cursor: default; }
+}
+@media print { .add-part-btn, .add-part, .move-btns { display: none !important; } }
+.part-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .5rem; margin: .6rem 0 .2rem; }
+.part-types button { text-align: left; background: var(--bg); border: 1px solid var(--line-2); padding: .6rem .75rem; cursor: pointer; border-radius: var(--radius); display: grid; gap: .15rem; font-family: var(--sans); color: var(--ink); }
+.part-types button strong { font-weight: 400; font-size: 14px; }
+.part-types button span { font-size: 12px; color: var(--muted); font-weight: 300; line-height: 1.35; }
+.part-types button:hover { border-color: var(--stone); }
+.part-types button.on { border-color: var(--accent); background: var(--accent-soft); }
+.part-types.presets { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+@media (max-width: 640px) { .part-types { grid-template-columns: 1fr 1fr; } .part-types button span { display: none; } .part-types.presets { grid-template-columns: 1fr; } .part-types.presets button span { display: block; } }

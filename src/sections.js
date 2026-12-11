@@ -438,4 +438,94 @@ export const blockTitle = (b) => b.title || ({ aesthetic: 'Your aesthetic', seat
 export const hiddenOf = (data) => ({ sections: data?.prefs?.hidden?.sections || {}, blocks: data?.prefs?.hidden?.blocks || {} });
 export const isSectionHidden = (data, id) => !!hiddenOf(data).sections[id];
 export const isBlockHidden = (data, secId, b) => !!hiddenOf(data).blocks[`${secId}:${blockId(b)}`];
-export const visibleSections = (data) => SECTIONS.filter((s) => !isSectionHidden(data, s.id));
+
+// ── Each couple's own order and additions (stored in data.prefs) ─────────
+// prefs.order: [sectionId…]   prefs.blockOrder: { sectionId: [blockId…] }
+// prefs.custom: [{ id, title, intro }]   prefs.extra: { sectionId: [block…] }
+const ROMAN = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+export const roman = (n) => { let out = ''; for (const [v, r] of ROMAN) while (n >= v) { out += r; n -= v; } return out; };
+const byOrder = (list, order, key) => {
+  if (!order?.length) return list;
+  const pos = new Map(order.map((id, i) => [id, i]));
+  return list.map((x, i) => ({ x, i })).sort((a, b) => {
+    const pa = pos.has(key(a.x)) ? pos.get(key(a.x)) : 1e6 + a.i;
+    const pb = pos.has(key(b.x)) ? pos.get(key(b.x)) : 1e6 + b.i;
+    return pa - pb;
+  }).map((o) => o.x);
+};
+
+// Everything a couple can add to any section, their own sections included.
+// Stored defs stay tiny ({ type, k, title, custom }); the full shape is rebuilt
+// here, which keeps Firestore happy (no nested arrays) and lets us improve them later.
+export const CUSTOM_PART_TYPES = [
+  { type: 'checklist', label: 'Checklist', hint: 'Tasks to tick off. They show on the planning board too.' },
+  { type: 'details', label: 'Key details', hint: 'Date, time, place, dress code and contact for an event.' },
+  { type: 'schedule', label: 'Schedule', hint: 'A run of show: times, what happens, where and who.' },
+  { type: 'budget', label: 'Budget', hint: 'Its own budget with categories, payments and charts.' },
+  { type: 'guests', label: 'Guest list', hint: 'A separate guest list with RSVPs, meals and export.' },
+  { type: 'seating', label: 'Seating chart', hint: 'Tables, using the guest list in this section (or your main one).' },
+  { type: 'moodboard', label: 'Mood board', hint: 'Photos and links, with colors picked out for you.' },
+  { type: 'palette', label: 'Color palette', hint: 'Your colors for this part of the day.' },
+  { type: 'compare', label: 'Compare vendors', hint: 'Line up options side by side and pick a favourite.' },
+  { type: 'contacts', label: 'Contacts', hint: 'Names, roles, phone numbers and emails.' },
+  { type: 'list', label: 'List', hint: 'Rows with details, dates, costs and a done box.' },
+  { type: 'notes', label: 'Notes', hint: 'Free writing space.' },
+];
+const partLabel = (type) => CUSTOM_PART_TYPES.find((x) => x.type === type)?.label || 'Notes';
+export function makeCustomPart(type, title) {
+  const k = `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return { type, k, title: title || partLabel(type), custom: true };
+}
+export function hydratePart(b) {
+  if (!b?.custom) return b;
+  const base = { ...b, title: b.title || partLabel(b.type) };
+  switch (b.type) {
+    case 'checklist': return { ...base, groups: [['Tasks', []]] };
+    case 'details': return { ...base, type: 'fields', fields: [
+      { k: 'date', label: 'Date', type: 'date' }, { k: 'time', label: 'Time', type: 'time' },
+      { k: 'place', label: 'Venue / place' }, { k: 'address', label: 'Address' },
+      { k: 'dress', label: 'Dress code / attire' }, { k: 'guests', label: 'Number of guests', type: 'number' },
+      { k: 'contact', label: 'Main contact' }, { k: 'phone', label: 'Contact phone', type: 'tel' },
+      { k: 'notes', label: 'Notes', type: 'textarea' },
+    ] };
+    case 'schedule': return { ...base, type: 'list', add: 'Add a moment', sortBy: ['time'], cols: [
+      { k: 'time', label: 'Time', type: 'time' }, { k: 'what', label: 'What happens' }, { k: 'where', label: 'Where' }, { k: 'who', label: 'Who' },
+    ] };
+    case 'contacts': return { ...base, type: 'list', add: 'Add a contact', cols: [
+      { k: 'name', label: 'Name' }, { k: 'role', label: 'Role' }, { k: 'phone', label: 'Phone', type: 'tel' }, { k: 'email', label: 'Email', type: 'email' }, { k: 'notes', label: 'Notes' },
+    ] };
+    case 'list': return { ...base, add: 'Add a row', cols: [
+      { k: 'item', label: 'Item' }, { k: 'details', label: 'Details' }, { k: 'date', label: 'Date', type: 'date' }, { k: 'cost', label: 'Cost', type: 'money' }, { k: 'done', label: 'Done', type: 'check' },
+    ] };
+    case 'compare': return { ...base, fields: [
+      { k: 'name', label: 'Name' }, { k: 'location', label: 'Location' }, { k: 'cost', label: 'Cost', type: 'money' },
+      { k: 'deposit', label: 'Deposit', type: 'money' }, { k: 'dates', label: 'Available dates' }, { k: 'contact', label: 'Contact' },
+    ], questions: [] };
+    case 'moodboard': return { ...base, board: b.k, colors: true };
+    case 'notes': return { ...base, placeholder: 'Write anything here…' };
+    default: return base; // budget, guests, seating, palette
+  }
+}
+
+// Starting points for a new section, so a second ceremony or event is two taps away.
+export const SECTION_PRESETS = [
+  { id: 'blank', label: 'Blank', hint: 'Start empty and add parts as you go.', parts: [] },
+  { id: 'event', label: 'Another event or ceremony', hint: 'Details, schedule, checklist, budget, guests, seating, mood board and notes.',
+    parts: [['details', 'Key details'], ['schedule', 'Schedule'], ['checklist', 'To do'], ['budget', 'Budget'], ['guests', 'Guest list'], ['seating', 'Seating chart'], ['moodboard', 'Mood board'], ['notes', 'Notes']] },
+  { id: 'project', label: 'Small project', hint: 'Checklist, budget, contacts and notes.', parts: [['checklist', 'To do'], ['budget', 'Budget'], ['contacts', 'Contacts'], ['notes', 'Notes']] },
+];
+
+export const newSectionId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+
+/** Every section for this couple, in their order, with their own parts added and ordered. */
+export function sectionsOf(data) {
+  const p = data?.prefs || {};
+  const custom = (p.custom || []).map((c) => ({ id: c.id, title: c.title || 'Untitled section', intro: c.intro || '', custom: true, blocks: [] }));
+  const all = [...SECTIONS, ...custom].map((s) => {
+    const blocks = [...s.blocks, ...(p.extra?.[s.id] || []).map(hydratePart)];
+    return { ...s, blocks: byOrder(blocks, p.blockOrder?.[s.id], blockId) };
+  });
+  return byOrder(all, p.order, (s) => s.id).map((s, i) => ({ ...s, kicker: roman(i + 1) }));
+}
+export const findSection = (data, id) => sectionsOf(data).find((s) => s.id === id);
+export const visibleSections = (data) => sectionsOf(data).filter((s) => !isSectionHidden(data, s.id)).map((s, i) => ({ ...s, kicker: roman(i + 1) }));

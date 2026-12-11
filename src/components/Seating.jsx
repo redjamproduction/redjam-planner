@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Block, IconBtn, uid } from './inputs.jsx';
 
 // Tables hold guest ids from the Guests section, so names stay in sync.
-export function SeatingBlock({ value, onChange, guests = [] }) {
+export function SeatingBlock({ block, t = (x) => x, value, onChange, guests = [], ownGuests }) {
   const tables = value || [];
   const [picked, setPicked] = useState(null); // guest id selected for placing
   const [q, setQ] = useState('');
@@ -35,9 +35,9 @@ export function SeatingBlock({ value, onChange, guests = [] }) {
 
   return (
     <Block
-      title="Seating chart"
+      title={block?.custom ? t(block.title) : 'Seating chart'}
       summary={`${seated.size} seated`}
-      hint={guests.length ? 'Tap a guest, then tap a seat (or drag and drop). Tap a seated guest to move them. Names come from your Guests list.' : 'Add guests in the Guests section first, then seat them here.'}
+      hint={guests.length ? 'Tap a guest, then tap a seat (or drag and drop). Tap a seated guest to move them. Names come from ' + (ownGuests ? 'the guest list in this section.' : 'your Guests list.') + '' : (ownGuests ? 'Add guests to the guest list in this section first, then seat them here.' : 'Add guests in the Guests section first, then seat them here.')}
       actions={<span className="pill">{seated.size} seated · {totalSeats} seats</span>}
     >
       <div className="seating">

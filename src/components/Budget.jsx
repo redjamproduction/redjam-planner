@@ -28,8 +28,9 @@ export function budgetTotals(plan) {
   };
 }
 
-export function BudgetBlock({ value, onChange, t }) {
-  const plan = value ?? seed(t);
+export function BudgetBlock({ block, value, onChange, t }) {
+  // Couples' own budgets (e.g. a second ceremony) start empty rather than with wedding categories.
+  const plan = value ?? (block?.custom ? { total: '', cats: [] } : seed(t));
   const [open, setOpen] = useState(() => new Set());
   const mobile = useIsMobile();
   const tot = budgetTotals(plan);
@@ -44,7 +45,7 @@ export function BudgetBlock({ value, onChange, t }) {
 
   return (
     <>
-      <Block title="At a glance" fixed>
+      <Block title={block?.custom ? t(block.title) : 'At a glance'} fixed={!block?.custom}>
         <div className="stats">
           <label className="stat-in">
             <span>Total budget</span>

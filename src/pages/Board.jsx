@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { SECTIONS, isBlockHidden, visibleSections } from '../sections.js';
+import { isBlockHidden, visibleSections } from '../sections.js';
 import { seedChecklist } from '../components/blocks.jsx';
 import { IconBtn, uid, useIsMobile } from '../components/inputs.jsx';
 import { celebrateTask, petals, chime } from '../lib/celebrate.js';
@@ -11,7 +11,8 @@ const COLS = [
 ];
 
 // Every checklist in the planner, so the board edits the very same tasks.
-const SOURCES = SECTIONS.flatMap((s) => s.blocks.filter((b) => b.type === 'checklist').map((b) => ({ section: s.id, key: b.k, block: b, id: `${s.id}.${b.k}` })));
+// Every checklist in the planner (their own included), so the board edits the very same tasks.
+const sourcesOf = (data) => visibleSections(data).flatMap((s) => s.blocks.filter((b) => b.type === 'checklist' && !isBlockHidden(data, s.id, b)).map((b) => ({ section: s.id, sectionTitle: s.title, key: b.k, block: b, id: `${s.id}.${b.k}` })));
 const stageOf = (it) => (it.done ? 'done' : it.status === 'doing' ? 'doing' : 'todo');
 const withStage = (it, stage) => ({ ...it, done: stage === 'done', status: stage === 'doing' ? 'doing' : '' });
 
@@ -24,8 +25,8 @@ export default function Board({ planner, pid, update, t, progressOf, timeline })
   const data = planner.data || {};
   const mobile = useIsMobile();
   const [mode, setMode] = useState('tasks');
-  const sources = SOURCES.filter((x) => visibleSections(data).some((v) => v.id === x.section) && !isBlockHidden(data, x.section, x.block));
-  const [srcPick, setSrc] = useState(SOURCES[0].id);
+  const sources = sourcesOf(data);
+  const [srcPick, setSrc] = useState('overview.checklist');
   const src = sources.some((x) => x.id === srcPick) ? srcPick : sources[0]?.id;
   // Start on the timeframe the couple is in now, so the board isn't overwhelming.
   const [group, setGroup] = useState(() => timeline?.current || 'All');
@@ -35,7 +36,7 @@ export default function Board({ planner, pid, update, t, progressOf, timeline })
   const [mobileCol, setMobileCol] = useState('todo');
   const [newText, setNewText] = useState('');
 
-  const source = SOURCES.find((s) => s.id === src) || SOURCES[0];
+  const source = sources.find((s) => s.id === src) || sources[0] || { section: 'overview', key: 'checklist', block: { groups: [] }, id: 'none' };
   const items = data[source.section]?.[source.key] ?? seedChecklist(source.block, t);
   const groups = useMemo(() => [...new Set(items.map((i) => i.g))], [items]);
   const setItems = (next) => update(source.section, source.key, next);
@@ -125,7 +126,7 @@ export default function Board({ planner, pid, update, t, progressOf, timeline })
         {mode === 'tasks' && (
           <>
             <select className="in" value={src} onChange={(e) => { setSrc(e.target.value); setGroup('All'); }} aria-label="Which list">
-              {sources.map((s) => <option key={s.id} value={s.id}>{t(s.block.title)}</option>)}
+              {sources.map((s) => <option key={s.id} value={s.id}>{t(s.block.title)}{s.block.custom ? ` · ${s.sectionTitle}` : ''}</option>)}
             </select>
             <select className="in" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Timeframe">
               <option value="All">All timeframes</option>
