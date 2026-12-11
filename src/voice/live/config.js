@@ -2,8 +2,9 @@
 export const LIVE = {
   enabled: true,
   model: 'gemini-3.8-live',
-  // Optional: a reCAPTCHA v3 site key turns on Firebase App Check, so only this app can use the Gemini quota.
-  recaptchaSiteKey: '',
+  // reCAPTCHA Enterprise site key for Firebase App Check (App Check is enforced for AI Logic),
+  // so only this app can use the free Gemini allowance. Site keys are public by design.
+  recaptchaSiteKey: '6LeNfUUuAAAAAGDOep1XZ7PkxtYBa56wOAsuCzZM',
 };
 // Calm, natural Gemini voices for the chooser (first is the default).
 export const LIVE_VOICES = [

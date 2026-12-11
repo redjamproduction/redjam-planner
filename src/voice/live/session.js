@@ -10,8 +10,10 @@ let appCheckReady = null;
 async function ensureAppCheck() {
   if (!LIVE.recaptchaSiteKey) return;
   if (!appCheckReady) {
-    appCheckReady = import('firebase/app-check').then(({ initializeAppCheck, ReCaptchaV3Provider }) => {
-      try { initializeAppCheck(app, { provider: new ReCaptchaV3Provider(LIVE.recaptchaSiteKey), isTokenAutoRefreshEnabled: true }); } catch { /* already on */ }
+    appCheckReady = import('firebase/app-check').then(({ initializeAppCheck, ReCaptchaEnterpriseProvider }) => {
+      // For testing on this computer, set localStorage 'rj-appcheck-debug' to 'true' and register the token printed in the console.
+      if (localStorage.getItem('rj-appcheck-debug') === 'true') self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+      try { initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(LIVE.recaptchaSiteKey), isTokenAutoRefreshEnabled: true }); } catch { /* already on */ }
     });
   }
   await appCheckReady;
@@ -31,7 +33,7 @@ export async function startLive({ audioCtx, systemInstruction, opening, handlers
   if (fake) session = await fake.connect({ systemInstruction, tools: DECLARATIONS });
   else {
     await ensureAppCheck();
-    const ai = getAI(app, { backend: new GoogleAIBackend() });
+    const ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
     const model = getLiveGenerativeModel(ai, {
       model: LIVE.model,
       systemInstruction,
