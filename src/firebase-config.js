@@ -9,4 +9,4 @@ export const firebaseConfig = {
 };
 
 // Emails that see the Studio view (every couple's planner). Must match firestore.rules.
-export const STUDIO_EMAILS = ['studio-admin@example.com'];
+export const STUDIO_EMAILS = ['hello@redjamproduction.com'];
