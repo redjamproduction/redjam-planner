@@ -422,6 +422,7 @@ export const GUEST_FIELDS = [
   { k: 'side', label: 'Side', type: 'select', options: ['', '{A}', '{B}', 'Both'] },
   { k: 'type', label: 'Friend / family', type: 'select', options: ['', 'Family', 'Friend', 'Work', 'Plus one'] },
   { k: 'email', label: 'Email', type: 'email' },
+  { k: 'phone', label: 'Phone', type: 'tel' },
   { k: 'address', label: 'Address' },
   { k: 'invited', label: 'Invite sent', type: 'check' },
   { k: 'rsvp', label: 'RSVP', type: 'select', options: ['Pending', 'Attending', 'Declined'] },

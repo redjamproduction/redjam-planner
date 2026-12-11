@@ -676,3 +676,15 @@ table.grid td.col-text .in { min-width: 7rem; }
 .part-types button.on { border-color: var(--accent); background: var(--accent-soft); }
 .part-types.presets { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 @media (max-width: 640px) { .part-types { grid-template-columns: 1fr 1fr; } .part-types button span { display: none; } .part-types.presets { grid-template-columns: 1fr; } .part-types.presets button span { display: block; } }
+
+/* ── v7: spreadsheet import / export ─────────────────────── */
+.sheet-tools { margin: 1rem 0 .4rem; }
+.sheet-btns { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.btn.small { padding: .55rem 1rem; font-size: 11px; }
+.sheet-hint { margin: .5rem 0 0; }
+.sheet-msg { margin: .6rem 0 0; font-size: 14px; color: var(--ok); }
+.sheet-msg.error { color: var(--accent); }
+.sheet-preview { margin-top: .8rem; padding: 1rem 1.1rem; border: 1px solid var(--accent); background: var(--accent-soft); }
+.sheet-preview .sheet-title { font-family: var(--serif); font-size: 1.35rem; margin: 0 0 .4rem; }
+.sheet-preview ul { margin: 0 0 .9rem; padding-left: 1.1rem; font-size: 14px; color: var(--muted); display: grid; gap: .2rem; }
+@media print { .sheet-tools { display: none !important; } }

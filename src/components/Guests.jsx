@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Block, Field, IconBtn, MobileRows, uid, useIsMobile } from './inputs.jsx';
 import { GUEST_FIELDS } from '../sections.js';
+import { SheetTools } from './SheetTools.jsx';
 
 const RSVP_COLS = ['name', 'invited', 'rsvp', 'meal', 'dietary', 'gift', 'thanked'];
 
@@ -12,12 +13,6 @@ export function guestStats(list = []) {
   return s;
 }
 
-function toCsv(list, cols, t) {
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const head = cols.map((c) => esc(t(c.label))).join(',');
-  const body = list.map((g) => cols.map((c) => esc(c.type === 'check' ? (g[c.k] ? 'Yes' : '') : g[c.k])).join(',')).join('\n');
-  return `${head}\n${body}`;
-}
 
 export function GuestsBlock({ block, value, onChange, t, planner }) {
   const list = value || [];
@@ -39,19 +34,38 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
     const names = text.split('\n').map((s) => s.trim()).filter(Boolean);
     if (names.length) onChange([...list, ...names.map((name) => ({ id: uid(), name, rsvp: 'Pending' }))]);
   };
-  const exportCsv = () => {
-    const blob = new Blob([toCsv(list, GUEST_FIELDS, t)], { type: 'text/csv' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${planner.nameA}-${planner.nameB}-guest-list.csv`.replace(/\s+/g, '-');
-    a.click(); URL.revokeObjectURL(a.href);
+  const fileBase = `${planner.nameA}-${planner.nameB}-${block.custom ? t(block.title) : 'guest-list'}`;
+  const tableRows = () => [GUEST_FIELDS.map((c) => t(c.label)), ...list.map((g) => GUEST_FIELDS.map((c) => (c.type === 'check' ? (g[c.k] ? 'Yes' : '') : c.k === 'rsvp' ? (g.rsvp || 'Pending') : t(g[c.k] ?? ''))))];
+  const exportCsv = async () => {
+    const { toCsv: csv, download } = await import('../lib/sheets.js');
+    download(new Blob([csv(tableRows())], { type: 'text/csv;charset=utf-8' }), `${fileBase}.csv`);
+  };
+  const exportXlsx = async () => {
+    const { writeXlsx, download } = await import('../lib/sheets.js');
+    const [head, ...body] = tableRows();
+    download(writeXlsx([{ name: 'Guests', rows: [head.map((v) => ({ v, s: 'head' })), ...body], widths: [26, 10, 14, 28, 16, 36, 11, 11, 16, 20, 12, 14] }]), `${fileBase}.xlsx`);
+  };
+  const analyse = async (file) => {
+    const [{ readTable }, { guestsFromSheets }] = await Promise.all([import('../lib/sheets.js'), import('../lib/importers.js')]);
+    const res = guestsFromSheets(await readTable(file), { nameA: planner.nameA, nameB: planner.nameB, existing: list });
+    if (!res || (!res.guests.length && !res.skipped)) throw new Error('We couldn’t find any guest names in that file. It needs a column of names (or first and last names).');
+    const n = res.guests.length;
+    return {
+      title: n ? `Found ${n} new guest${n === 1 ? '' : 's'}` : 'Everyone in that file is already on your list',
+      lines: [
+        ...(n ? [`For example: ${res.guests.slice(0, 4).map((g) => g.name).join(', ')}${n > 4 ? '…' : ''}`] : []),
+        ...(res.skipped ? [`${res.skipped} already on your list will be skipped.`] : []),
+        `Columns we used: ${res.matched.join(', ')}`,
+      ],
+      choices: n ? [{ label: `Add ${n} guest${n === 1 ? '' : 's'}`, primary: true, run: () => onChange([...list, ...res.guests]), done: `Added ${n} guest${n === 1 ? '' : 's'}.` }] : [],
+    };
   };
 
   return (
     <Block
       title={t(block.title)}
       summary={`${stats.total} guests · ${stats.attending} attending`}
-      actions={<button type="button" className="link-btn" onClick={exportCsv} disabled={!list.length}>Download CSV</button>}
+      actions={null}
       hint={block.view === 'rsvp' ? 'This is the same guest list as the Guests section, showing invites, RSVPs and thank yous.' : null}
     >
       <div className="stats">
@@ -60,6 +74,12 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
         <div><strong>{stats.pending}</strong><span>Awaiting reply</span></div>
         <div><strong>{stats.declined}</strong><span>Declined</span></div>
       </div>
+      <SheetTools
+        what="from Excel or CSV"
+        hint="Bring in a list from Excel, Google Sheets or another planner, or download yours to share."
+        analyse={analyse}
+        exports={[{ label: 'Download Excel', run: exportXlsx, disabled: !list.length }, { label: 'Download CSV', run: exportCsv, disabled: !list.length }]}
+      />
       <div className="toolbar">
         <input className="in" type="search" placeholder="Search guests" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="seg">
