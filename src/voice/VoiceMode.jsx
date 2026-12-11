@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { canListen, canSpeak, currentVoice, isIOS, listenOnce, needsTapToTalk, onVoicesReady, primeSpeech, setVoice, speak, stopSpeaking } from '../lib/speech.js';
+import { canListen, canSpeak, currentVoice, isIOS, listenOnce, needsTapToTalk, onVoicesReady, primeSpeech, setVoice, speak, speechTrouble, stopSpeaking } from '../lib/speech.js';
 import { addImage, compressImage, loadImages, MAX_IMAGES } from '../lib/store.js';
 import { createEngine } from './engine.js';
 
@@ -34,6 +34,7 @@ export default function VoiceMode({ api, onClose }) {
   const closed = useRef(false);
   const started = useRef(0);
   const silent = useRef(0);
+  const warned = useRef(false);
   const readRef = useRef(readAloud);
   const blockedRef = useRef(micBlocked);
   const apiRef = useRef(api);
@@ -96,7 +97,13 @@ export default function VoiceMode({ api, onClose }) {
     async say(line) {
       if (closed.current || !line) return;
       push({ who: 'claude', text: line });
-      if (readRef.current) { setSpeaking(true); await speak(line); setSpeaking(false); } else await sleep(350);
+      if (readRef.current) {
+        setSpeaking(true); await speak(line); setSpeaking(false);
+        if (speechTrouble() && !warned.current) {
+          warned.current = true;
+          push({ who: 'note', text: isIOS ? 'I can’t play my voice right now. Check the volume is up and the switch on the side of your phone isn’t on silent, then tap the mic. Your questions will always show here too.' : 'I can’t play my voice right now. Check the volume is up, then tap the mic. Your questions will always show here too.' });
+        }
+      } else await sleep(350);
     },
     hear({ chips: c } = {}) {
       if (closed.current) return Promise.resolve('stop');
@@ -144,7 +151,7 @@ export default function VoiceMode({ api, onClose }) {
   const toggleRead = () => {
     const next = !readAloud; setReadAloud(next);
     localStorage.setItem(SPEAK_KEY, next ? 'on' : 'off');
-    if (!next) { stopSpeaking(); setSpeaking(false); }
+    if (!next) { stopSpeaking(); setSpeaking(false); } else { warned.current = false; primeSpeech(); }
   };
 
   const addPhotos = async (files) => {
@@ -184,14 +191,14 @@ export default function VoiceMode({ api, onClose }) {
             <label className="fld">
               <span className="lbl">Voice</span>
               <select className="in" value={voiceName} onChange={(e) => { setVoice(e.target.value); setVoiceName(e.target.value); }}>
-                {voices.map((v) => <option key={v.name} value={v.name}>{v.name.replace(/^Microsoft |^Google /, '')}{/natural|neural|premium|enhanced/i.test(v.name) ? ' ★' : ''}</option>)}
+                {voices.map((v) => <option key={v.name} value={v.name}>{v.label || v.name}</option>)}
               </select>
             </label>
           )}
-          <button type="button" className="btn ghost small" onClick={() => { primeSpeech(); speak('Hi! This is how I’ll read your questions.'); }}>Hear this voice</button>
+          <button type="button" className="btn ghost small" onClick={() => { warned.current = false; primeSpeech(); speak('Hi! This is how I’ll read your questions.'); }}>Hear this voice</button>
           <p className="muted small">
-            {isIOS ? 'For the most natural voice on iPhone, open Settings, Accessibility, Spoken Content, Voices, English, and download an Enhanced or Premium voice. It then shows up here.'
-              : 'Voices marked ★ are the most natural. On Chrome, the Google voices sound best; on Edge, the “Online (Natural)” ones.'}
+            {isIOS ? 'Can’t hear me? Turn the volume up and check your phone isn’t on silent. For an even softer voice, download Ava (Premium) in Settings, Accessibility, Spoken Content, Voices.'
+              : 'Can’t hear me? Check your volume, then tap “Hear this voice”.'}
           </p>
         </div>
       )}
@@ -230,7 +237,7 @@ export default function VoiceMode({ api, onClose }) {
                 blockedRef.current = false;
                 if (listening) { abort.current?.abort(); listeningNow.current = false; setListening(false); return; }
                 silent.current = 0;
-                if (readRef.current) primeSpeech(); // this tap also unlocks speech for the next question
+                if (readRef.current) primeSpeech({ once: true }); // the first tap also unlocks speech for the next question
                 startListening(true);
               }}
               aria-label={listening ? 'Stop listening' : 'Tap to talk'}
