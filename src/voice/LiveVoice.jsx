@@ -89,9 +89,10 @@ export default function LiveVoice({ api, onClose, onFallback }) {
             onError: (e, { ended }) => {
               if (!alive || closed.current) return;
               console.warn('Gemini Live ended', e);
+              const why = String(e?.message || '').slice(0, 120);
               // A long chat can time out: reconnect once quietly, otherwise use the simple voice.
               if (ended && !retried.current && Date.now() - connectedAt.current > 20000) { retried.current = true; ctrl.current?.stop(); setRound((r) => r + 1); return; }
-              fallback('The natural voice stopped responding, so I’ve switched to the simpler voice. Everything you said is saved.');
+              fallback(`The natural voice stopped responding, so I’ve switched to the simpler voice. Everything you said is saved.${why && why !== 'closed' ? ` (${why})` : ''}`);
             },
           },
         });
@@ -104,7 +105,7 @@ export default function LiveVoice({ api, onClose, onFallback }) {
         const msg = String(e?.message || e);
         if (e?.name === 'NotAllowedError') { fallback('The microphone is blocked, so I’ve switched to the simpler voice, where you can also type.'); return; }
         if (/quota|exhausted|429|rate/i.test(msg)) restLive(60); else restLive(10);
-        fallback('The natural voice isn’t available right now, so I’ve switched to the simpler voice.');
+        fallback(`The natural voice isn’t available right now, so I’ve switched to the simpler voice. (${msg.replace(/^Firebase(Error)?:?\s*/i, '').slice(0, 160)})`);
       }
     })();
     return () => { alive = false; ctrl.current?.stop(); ctrl.current = null; };
