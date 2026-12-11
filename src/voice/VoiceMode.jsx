@@ -6,8 +6,8 @@ import { createEngine } from './engine.js';
 const SPEAK_KEY = 'rj-voice-speak';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export default function VoiceMode({ api, onClose }) {
-  const [msgs, setMsgs] = useState([]);
+export default function VoiceMode({ api, onClose, intro, onNatural }) {
+  const [msgs, setMsgs] = useState(() => (intro ? [{ id: 0, who: 'note', text: intro }] : []));
   const [interim, setInterim] = useState('');
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -196,6 +196,7 @@ export default function VoiceMode({ api, onClose }) {
             </label>
           )}
           <button type="button" className="btn ghost small" onClick={() => { warned.current = false; primeSpeech(); speak('Hi! This is how I’ll read your questions.'); }}>Hear this voice</button>
+          {onNatural && <button type="button" className="btn small" onClick={onNatural}>Try the natural Gemini voice</button>}
           <p className="muted small">
             {isIOS ? 'Can’t hear me? Turn the volume up and check your phone isn’t on silent. For an even softer voice, download Ava (Premium) in Settings, Accessibility, Spoken Content, Voices.'
               : 'Can’t hear me? Check your volume, then tap “Hear this voice”.'}

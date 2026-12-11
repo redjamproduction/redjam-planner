@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { celebrateBig, chime, setSound, soundOn } from '../lib/celebrate.js';
 import { primeSpeech } from '../lib/speech.js';
+import { unlockAudio } from '../voice/live/unlock.js';
 
-const loadVoice = () => import('../voice/VoiceMode.jsx');
+const loadVoice = () => import('../voice/VoiceRoot.jsx');
 const VoiceMode = lazy(loadVoice);
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
@@ -142,7 +143,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
             type="button" className="voice-btn" aria-pressed={voice}
             onClick={() => {
               // Unlock speech (iPhone and Chrome both want it to start from a tap).
-              if (!voice) primeSpeech();
+              if (!voice) { unlockAudio(); primeSpeech(); }
               setVoice(!voice);
             }}
           >
