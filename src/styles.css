@@ -620,3 +620,10 @@ table.grid td.col-text .in { min-width: 7rem; }
 .checklist li.done .check span { animation: pop .35s ease; }
 @keyframes pop { 50% { transform: scale(1.18); } }
 @media (prefers-reduced-motion: reduce) { .petal, .cel-mark, .ring-fill, .cel-toast { animation: none !important; transition: none !important; } }
+
+/* ── v5: timeline fitted to the wedding date ─────────────── */
+.timeline-note { font-size: 13px; margin: 10px 0 4px; }
+.check-group h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.check-group .stage-dates { flex-basis: 100%; font-family: 'Jost', sans-serif; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted, #5E5850); font-weight: 300; }
+.check-group .now-tag { font-family: 'Jost', sans-serif; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: #fff; background: #72403E; border-radius: 999px; padding: 2px 9px; }
+.check-group.is-now { border-left: 2px solid #72403E; padding-left: 12px; }

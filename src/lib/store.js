@@ -118,6 +118,7 @@ export async function createPlanner({ nameA, nameB, weddingDate, location }) {
   await setDoc(ref, {
     ownerUid: u.uid, members: [u.uid], memberEmails: [u.email || ''],
     nameA, nameB, weddingDate: weddingDate || '', location: location || '',
+    dateSetAt: weddingDate ? new Date().toISOString().slice(0, 10) : '',
     joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {},
   });
   await setDoc(doc(db, 'invites', code), { plannerId: ref.id });

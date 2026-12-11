@@ -20,7 +20,7 @@ export function sectionStage(stages, id, progress) {
   return progress >= 0.99 ? 'done' : progress > 0 ? 'doing' : 'todo';
 }
 
-export default function Board({ planner, pid, update, t, progressOf }) {
+export default function Board({ planner, pid, update, t, progressOf, timeline }) {
   const data = planner.data || {};
   const mobile = useIsMobile();
   const [mode, setMode] = useState('tasks');
@@ -28,12 +28,7 @@ export default function Board({ planner, pid, update, t, progressOf }) {
   const [srcPick, setSrc] = useState(SOURCES[0].id);
   const src = sources.some((x) => x.id === srcPick) ? srcPick : sources[0]?.id;
   // Start on the timeframe the couple is in now, so the board isn't overwhelming.
-  const [group, setGroup] = useState(() => {
-    const d = planner.weddingDate ? (new Date(`${planner.weddingDate}T12:00`) - new Date()) / (30.4 * 86400000) : null;
-    if (d == null || d < 0) return 'All';
-    const g = SOURCES[0].block.groups.map(([name]) => t(name));
-    return g[d >= 9 ? 0 : d >= 6 ? 1 : d >= 3 ? 2 : d >= 0.5 ? 3 : 4] || 'All';
-  });
+  const [group, setGroup] = useState(() => timeline?.current || 'All');
   const [showAll, setShowAll] = useState({});
   const [drag, setDrag] = useState(null);
   const [picked, setPicked] = useState(null);
@@ -44,6 +39,7 @@ export default function Board({ planner, pid, update, t, progressOf }) {
   const items = data[source.section]?.[source.key] ?? seedChecklist(source.block, t);
   const groups = useMemo(() => [...new Set(items.map((i) => i.g))], [items]);
   const setItems = (next) => update(source.section, source.key, next);
+  const lbl = (g) => (source.block.timeline && timeline ? timeline.label(g) : g);
   const shownItems = items.filter((i) => group === 'All' || i.g === group);
 
   const stages = data.board?.stages || {};
@@ -89,7 +85,7 @@ export default function Board({ planner, pid, update, t, progressOf }) {
         {mode === 'tasks' ? (
           <>
             <div className="kcard-top">
-              <span className="kcard-group">{group === 'All' ? c.g : ''}</span>
+              <span className="kcard-group">{group === 'All' ? lbl(c.g) : ''}</span>
               <IconBtn label="Remove task" className="ghost" onClick={() => setItems(items.filter((i) => i.id !== id))}>×</IconBtn>
             </div>
             <input className="in bare kcard-text" value={c.text} aria-label="Task" onChange={(e) => setItems(items.map((i) => (i.id === id ? { ...i, text: e.target.value } : i)))} />
@@ -133,7 +129,7 @@ export default function Board({ planner, pid, update, t, progressOf }) {
             </select>
             <select className="in" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Timeframe">
               <option value="All">All timeframes</option>
-              {groups.map((g) => <option key={g}>{g}</option>)}
+              {groups.map((g) => <option key={g} value={g}>{lbl(g)}{timeline?.current === g && source.block.timeline ? ' (now)' : ''}</option>)}
             </select>
           </>
         )}

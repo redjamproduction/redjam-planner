@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { celebrateBig, celebrateTask } from '../lib/celebrate.js';
+import { spanText } from '../lib/timeline.js';
 import { AutoTextarea, Block, Field, IconBtn, MobileRows, money, sum, uid, useIsMobile } from './inputs.jsx';
 
 // ── Fields: a simple form ──────────────────────────────────────
@@ -140,7 +141,9 @@ export function ListBlock({ block, value, onChange, t }) {
 // ── Checklist: grouped to-dos with progress ──────────────────
 export const seedChecklist = (block, t) => block.groups.flatMap(([g, items], gi) => items.map((text, i) => ({ id: `s${gi}_${i}`, g: t(g), text: t(text), done: false })));
 
-export function ChecklistBlock({ block, value, onChange, t }) {
+export function ChecklistBlock({ block, value, onChange, t, timeline }) {
+  const tl = block.timeline && timeline?.dated ? timeline : null;
+  const stageLabel = (g) => (tl ? tl.label(g) : g);
   const items = value ?? seedChecklist(block, t);
   const groups = useMemo(() => {
     const order = block.groups.map(([g]) => t(g));
@@ -164,12 +167,23 @@ export function ChecklistBlock({ block, value, onChange, t }) {
       )}
     >
       <div className="progress"><span style={{ width: `${items.length ? (done / items.length) * 100 : 0}%` }} /></div>
+      {block.timeline && (
+        <p className="timeline-note muted">
+          {!tl ? 'Add your wedding date in Settings and these stages will fit your own timeline.'
+            : tl.compressed ? `Fitted to the ${spanText(tl.monthsAvailable)} you have to plan. The dates under each stage update if your wedding date changes.`
+              : 'Dates under each stage are worked out from your wedding date.'}
+        </p>
+      )}
       <div className="check-groups">
         {groups.map((g) => {
           const gi = items.filter((i) => i.g === g);
           return (
-            <div className="check-group" key={g}>
-              <h4>{g} <span className="muted">{gi.filter((i) => i.done).length}/{gi.length}</span></h4>
+            <div className={`check-group${tl?.stage(g)?.current ? ' is-now' : ''}`} key={g}>
+              <h4>
+                {stageLabel(g)} <span className="muted">{gi.filter((i) => i.done).length}/{gi.length}</span>
+                {tl?.stage(g)?.current && <span className="now-tag">Now</span>}
+                {tl?.stage(g) && <span className="stage-dates">{tl.stage(g).dates}</span>}
+              </h4>
               <ul className="checklist">
                 {gi.filter((i) => !hideDone || !i.done).map((it) => (
                   <li key={it.id} className={it.done ? 'done' : ''}>
@@ -181,7 +195,7 @@ export function ChecklistBlock({ block, value, onChange, t }) {
                           set(next);
                           if (e.target.checked) {
                             const grp = next.filter((x) => x.g === it.g);
-                            if (grp.length > 2 && grp.every((x) => x.done)) celebrateBig(`${it.g}: all done`, `Every task in this stage of your ${t(block.title).toLowerCase()} is ticked off.`);
+                            if (grp.length > 2 && grp.every((x) => x.done)) celebrateBig(`${stageLabel(it.g)}: all done`, `Every task in this stage of your ${t(block.title).toLowerCase()} is ticked off.`);
                             else celebrateTask(e);
                           }
                         }}

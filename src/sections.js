@@ -70,7 +70,7 @@ export const SECTIONS = [
     id: 'overview', title: 'Wedding Overview', kicker: 'III',
     intro: 'Your planning checklist, appointments, key dates and vows, all in one place.',
     blocks: [
-      { type: 'checklist', title: 'Planning checklist', k: 'checklist', groups: [
+      { type: 'checklist', title: 'Planning checklist', k: 'checklist', timeline: true, groups: [
         ['12–18 months out', L('Set your budget|Set your wedding date|Set your location|Research venues|Research vendors|Book your venue|Throw engagement party|Hire a wedding planner|Book photographer|Book videographer|Book officiant|Book caterers|Book DJ / music|Book your florist|Book transportation|Appoint maid of honor|Appoint best man|Appoint bridesmaids|Appoint groomsmen|Try on wedding dresses|Start guest list|Create a wedding registry|Create a wedding website|Send save the dates|Research honeymoons')],
         ['6–9 months out', L('Book your honeymoon|Book suit hire|Order invitations|Appoint flower girl(s)|Appoint ring bearer(s)|Wedding dress fitting|Buy wedding dress|Buy wedding cake|Plan bachelor trip|Plan bachelorette trip|Choose wedding music|Book hair and makeup|Buy shoes and accessories|Buy wedding rings|Order venue decorations')],
         ['3–6 months out', L('Send wedding invitations|Buy bridesmaids dresses|Choose a seamstress|Start fitness regime|Order favors|Decide on menu|Evaluate budget')],

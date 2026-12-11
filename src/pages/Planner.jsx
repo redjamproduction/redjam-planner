@@ -5,7 +5,8 @@ import { auth } from '../lib/firebase.js';
 import { deletePlanner, usePlanner } from '../lib/store.js';
 import { SECTIONS, blockId, blockTitle, hiddenOf, isBlockHidden, visibleSections } from '../sections.js';
 import { Logo } from '../components/Logo.jsx';
-import { ChecklistBlock, CompareBlock, FieldsBlock, ListBlock, NotesBlock, PaletteBlock } from '../components/blocks.jsx';
+import { planTimeline } from '../lib/timeline.js';
+import { seedChecklist, ChecklistBlock, CompareBlock, FieldsBlock, ListBlock, NotesBlock, PaletteBlock } from '../components/blocks.jsx';
 import { GuestsBlock, guestStats } from '../components/Guests.jsx';
 import { BudgetBlock, budgetTotals } from '../components/Budget.jsx';
 import { SeatingBlock } from '../components/Seating.jsx';
@@ -70,6 +71,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
   }, [planner]);
   const [navOpen, setNavOpen] = useState(false);
   const t = useCallback((s) => (typeof s === 'string' && planner ? s.replace(/\{A\}/g, planner.nameA || 'Partner 1').replace(/\{B\}/g, planner.nameB || 'Partner 2') : s), [planner]);
+  const timeline = useMemo(() => planTimeline(planner), [planner?.weddingDate, planner?.dateSetAt, planner?.createdAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setNavOpen(false); }, [sectionId]);
   useEffect(() => {
     if (planner) document.title = `${planner.nameA} & ${planner.nameB} · Wedding Planner`;
@@ -136,8 +138,8 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
           <button type="button" className="link-btn print-btn" onClick={() => window.print()}>Print</button>
         </header>
 
-        {sectionId === 'home' && <Dashboard planner={planner} pid={pid} t={t} />}
-        {sectionId === 'board' && <Board planner={planner} pid={pid} update={update} t={t} progressOf={(s) => sectionProgress(s, data)} />}
+        {sectionId === 'home' && <Dashboard planner={planner} pid={pid} t={t} timeline={timeline} />}
+        {sectionId === 'board' && <Board planner={planner} pid={pid} update={update} t={t} timeline={timeline} progressOf={(s) => sectionProgress(s, data)} />}
         {sectionId === 'customize' && <Customize pid={pid} t={t} {...ctxHide} />}
         {sectionId === 'settings' && <Settings planner={planner} pid={pid} updateMeta={updateMeta} user={user} />}
         <TabBar pid={pid} sectionId={sectionId} openMenu={() => setNavOpen(true)} />
@@ -161,7 +163,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
             {section.blocks.map((b, i) => {
               if (isBlockHidden(data, section.id, b)) return null;
               const [s, k] = storeOf(section, b);
-              const props = { block: b, t, value: data[s]?.[k], onChange: (v) => update(s, k, v) };
+              const props = { block: b, t, timeline, value: data[s]?.[k], onChange: (v) => update(s, k, v) };
               const key = `${b.type}-${k || i}`;
               const hideKey = `${section.id}:${blockId(b)}`;
               return <BlockCtx.Provider key={key} value={{ sectionId: section.id, index: i, onHide: () => setHidden('blocks', hideKey, true) }}>{(() => { switch (b.type) {
@@ -312,7 +314,7 @@ function daysUntil(date) {
   return Math.round((d - now) / 86400000);
 }
 
-function Dashboard({ planner, pid, t }) {
+function Dashboard({ planner, pid, t, timeline }) {
   const data = planner.data || {};
   const days = daysUntil(planner.weddingDate);
   const checklist = data.overview?.checklist;
@@ -320,7 +322,11 @@ function Dashboard({ planner, pid, t }) {
   const totalTasks = checklist ? checklist.length : SECTIONS.find((s) => s.id === 'overview').blocks[0].groups.reduce((a, [, items]) => a + items.length, 0);
   const g = guestStats(data.guests?.list);
   const b = budgetTotals(data.budget?.plan);
-  const nextTasks = (checklist || []).filter((i) => !i.done).slice(0, 5);
+  // Next up: unfinished tasks from stages that are due now or overdue first.
+  const nextTasks = (checklist || seedChecklist(SECTIONS.find((s) => s.id === 'overview').blocks.find((x) => x.timeline), t)).filter((i) => !i.done)
+    .map((i, n) => ({ i, n, s: timeline.stage(i.g) }))
+    .sort((x, y) => ((y.s?.past || y.s?.current ? 1 : 0) - (x.s?.past || x.s?.current ? 1 : 0)) || x.n - y.n)
+    .slice(0, 5).map((x) => x.i);
 
   const upcoming = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
@@ -366,7 +372,7 @@ function Dashboard({ planner, pid, t }) {
         </Block>
         <Block title="Next on your list">
           {nextTasks.length ? (
-            <ul className="next-tasks">{nextTasks.map((x) => <li key={x.id}><span className="muted">{x.g}</span> {x.text}</li>)}</ul>
+            <ul className="next-tasks">{nextTasks.map((x) => <li key={x.id}><span className="muted">{timeline.label(x.g)}</span> {x.text}</li>)}</ul>
           ) : <p className="muted"><a href={`#/p/${pid}/overview`}>Open your planning checklist</a> to get started.</p>}
         </Block>
       </div>
@@ -463,7 +469,7 @@ function Settings({ planner, pid, updateMeta, user }) {
     <main className="section">
       <div className="section-head"><p className="eyebrow">Settings</p><h1>Settings &amp; sharing</h1></div>
       <Block title="Your wedding">
-        <form className="form-grid" onSubmit={async (e) => { e.preventDefault(); await updateMeta(form); setSaved(true); }}>
+        <form className="form-grid" onSubmit={async (e) => { e.preventDefault(); await updateMeta(form.weddingDate !== (planner.weddingDate || '') ? { ...form, dateSetAt: new Date().toISOString().slice(0, 10) } : form); setSaved(true); }}>
           <label className="fld"><span className="lbl">First name</span><input className="in" required {...f('nameA')} /></label>
           <label className="fld"><span className="lbl">Partner’s first name</span><input className="in" required {...f('nameB')} /></label>
           <label className="fld"><span className="lbl">Wedding date</span><input className="in" type="date" {...f('weddingDate')} /></label>
