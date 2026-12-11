@@ -18,7 +18,7 @@ const sentence = (s) => { const x = String(s).trim().replace(/\s+/g, ' '); retur
 const listSay = (arr) => (arr.length <= 1 ? arr.join('') : `${arr.slice(0, -1).join(', ')} and ${arr[arr.length - 1]}`);
 const sayDate = (iso) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 const sayTime = (hm) => { const [h, m] = hm.split(':').map(Number); return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'a.m.' : 'p.m.'}`; };
-const ACKS = ['Got it.', 'Lovely.', 'Noted.', 'Perfect.', 'Great.', 'Done.'];
+const ACKS = ['Got it.', 'Lovely.', 'Noted.', 'Perfect, I’ve saved that.', 'Great.', 'Beautiful.', 'Done.', 'Love that.'];
 let ackN = 0;
 const ack = () => ACKS[ackN++ % ACKS.length];
 
@@ -228,7 +228,7 @@ export function createEngine(io, api) {
         const now = get(s, k) ?? items0;
         write(s, k, now.map((x) => (x.id === it.id ? { ...x, done: yn === 'yes', status: yn === 'doing' ? 'doing' : '' } : x)));
         if (yn === 'yes') api.celebrate?.();
-        await io.say(yn === 'yes' ? 'Ticked.' : 'Marked as in progress.');
+        await io.say(yn === 'yes' ? ['Ticked off.', 'Done. One less thing.', 'Nice, that’s ticked.', 'Great, ticked.'][i % 4] : 'Okay, I’ve marked it as in progress.');
       }
     }
     // Add new tasks.
@@ -507,7 +507,9 @@ export function createEngine(io, api) {
     let section = null;
     try {
       try {
-        section = await chooseSection(`Hi ${listSay(names)}! Which part of your planning would you like to work on? You could say ${listSay((open.length ? open : list.slice(0, 3)).map((s) => s.title))}, or say “next” and I’ll pick up where you left off.`);
+        const hr = new Date().getHours();
+        const hello = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+        section = await chooseSection(`${hello}, ${listSay(names)}! I’m here to help you plan. Which part would you like to work on? You could say ${listSay((open.length ? open : list.slice(0, 3)).map((s) => s.title))}, or just say “next” and I’ll pick up where you left off.`);
       } catch (e) {
         if (!(e instanceof Switch)) throw e;
         section = sections().find((s) => s.id === e.id);
@@ -520,7 +522,7 @@ export function createEngine(io, api) {
           const idx = all.findIndex((s) => s.id === section.id);
           const next = all.slice(idx + 1).find((s) => !visited.has(s.id)) || all.find((s) => !visited.has(s.id) && api.progressOf(s) < 0.99);
           if (!next) { await io.say(`That’s ${section.title} for now, and you’ve been through every section. Amazing work.`); throw new Stop(); }
-          const yn = await askYesNo(`That’s ${section.title} for now. Next in your order is ${next.title}. Shall we keep going?`, { chips: ['Yes', 'No'] });
+          const yn = await askYesNo(`Nice work on ${section.title}. Next in your order is ${next.title}. Shall we keep going?`, { chips: ['Yes', 'No'] });
           section = yn === 'yes' || yn === SKIP ? next : await chooseSection('Which section would you like to do instead? Or say stop.');
         } catch (e) {
           if (e instanceof Switch) { section = sections().find((s) => s.id === e.id) || section; continue; }

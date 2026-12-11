@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { canListen, canSpeak, listenOnce, speak, stopSpeaking } from '../lib/speech.js';
+import { canListen, canSpeak, currentVoice, isIOS, listenOnce, needsTapToTalk, onVoicesReady, primeSpeech, setVoice, speak, stopSpeaking } from '../lib/speech.js';
 import { addImage, compressImage, loadImages, MAX_IMAGES } from '../lib/store.js';
 import { createEngine } from './engine.js';
 
@@ -20,6 +20,13 @@ export default function VoiceMode({ api, onClose }) {
   const [readAloud, setReadAloud] = useState(() => localStorage.getItem(SPEAK_KEY) !== 'off' && canSpeak);
   const [busy, setBusy] = useState('');
   const [finished, setFinished] = useState(false);
+  const [tapMode, setTapMode] = useState(needsTapToTalk);
+  const [settings, setSettings] = useState(false);
+  const [voices, setVoices] = useState([]);
+  const [voiceName, setVoiceName] = useState(() => currentVoice()?.name || '');
+  const tapRef = useRef(tapMode);
+  tapRef.current = tapMode;
+  useEffect(() => onVoicesReady((list) => { setVoices(list); setVoiceName(currentVoice()?.name || ''); }), []);
   const [round, setRound] = useState(0);
 
   const resolver = useRef(null);
@@ -49,23 +56,38 @@ export default function VoiceMode({ api, onClose }) {
     r(value);
   };
 
-  const startListening = () => {
-    if (!canListen || blockedRef.current || !resolver.current || closed.current) return;
+  const listeningNow = useRef(false);
+  const startListening = (fromTap = false) => {
+    if (!canListen || blockedRef.current || !resolver.current || closed.current || listeningNow.current) return;
+    listeningNow.current = true;
     stopSpeaking(); setSpeaking(false);
     abort.current?.abort();
     const ctrl = new AbortController(); abort.current = ctrl;
     setListening(true); setInterim('');
     listenOnce({ onInterim: setInterim, signal: ctrl.signal }).then((heard) => {
+      listeningNow.current = false;
       if (ctrl.signal.aborted || closed.current) return;
       setListening(false); setInterim('');
       if (heard) { silent.current = 0; submit(heard); return; }
       silent.current += 1;
-      if (silent.current < 2) startListening(); // one quiet retry, then wait for a tap
+      if (silent.current < 2 && !tapRef.current) startListening(); // one quiet retry, then wait for a tap
     }).catch((err) => {
+      listeningNow.current = false;
       setListening(false);
-      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'unsupported'].includes(err?.code)) {
-        setMicBlocked(true);
-        push({ who: 'note', text: err.code === 'audio-capture' ? 'No microphone found, so type your answers below.' : 'The microphone is blocked for this site. Type your answers below, or allow the microphone in your browser settings and tap the mic.' });
+      const code = err?.code;
+      if (!fromTap && ['not-allowed', 'service-not-allowed', 'start-failed'].includes(code)) {
+        // This browser only listens after a tap: switch to tap-to-talk quietly.
+        setTapMode(true); tapRef.current = true;
+        return;
+      }
+      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'unsupported', 'start-failed'].includes(code)) {
+        setMicBlocked(true); blockedRef.current = true;
+        push({
+          who: 'note',
+          text: code === 'audio-capture' ? 'No microphone found, so type your answers below.'
+            : isIOS ? 'Safari couldn’t use the microphone. Tap “aA” in the address bar, then Website Settings, and set Microphone to Allow. Siri also needs to be on (Settings, Siri), because Safari uses it to understand speech. You can type below in the meantime, then tap the mic to try again.'
+              : 'The microphone is blocked for this site. Allow it from the icon in the address bar and tap the mic again, or type your answers below.',
+        });
       }
     });
   };
@@ -83,8 +105,8 @@ export default function VoiceMode({ api, onClose }) {
       return new Promise((resolve) => {
         resolver.current = resolve;
         silent.current = 0;
-        if (!blockedRef.current) startListening();
-        else setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 50);
+        if (!blockedRef.current && !tapRef.current) setTimeout(() => startListening(), 250);
+        else if (blockedRef.current) setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 50);
       });
     },
     setAction, setContext,
@@ -144,13 +166,35 @@ export default function VoiceMode({ api, onClose }) {
       <header className="voice-head">
         <div>
           <p className="eyebrow">Voice planner</p>
-          <p className="voice-ctx">{context?.section ? `${context.section}${context.part ? ` · ${context.part}` : ''}` : 'Plan by talking'}</p>
+          <p className="voice-ctx">{context?.section ? `${context.section}${context.part && context.part !== context.section ? ` · ${context.part}` : ''}` : 'Plan by talking'}</p>
         </div>
         <div className="voice-head-btns">
-          {canSpeak && <button type="button" className="link-btn" onClick={toggleRead} aria-pressed={readAloud}>{readAloud ? 'Voice on' : 'Voice off'}</button>}
+          {canSpeak && <button type="button" className="link-btn" onClick={toggleRead} aria-pressed={readAloud} title="Read questions aloud">{readAloud ? 'Voice on' : 'Voice off'}</button>}
+          {canSpeak && <button type="button" className="link-btn" onClick={() => setSettings(!settings)} aria-expanded={settings}>Settings</button>}
           <button type="button" className="icon-btn" onClick={close} aria-label="Close voice mode">×</button>
         </div>
       </header>
+      {settings && (
+        <div className="voice-settings">
+          <label className="switch-row">
+            <span>Read questions aloud</span>
+            <label className="switch small"><input type="checkbox" checked={readAloud} onChange={toggleRead} /><span /></label>
+          </label>
+          {voices.length > 0 && (
+            <label className="fld">
+              <span className="lbl">Voice</span>
+              <select className="in" value={voiceName} onChange={(e) => { setVoice(e.target.value); setVoiceName(e.target.value); }}>
+                {voices.map((v) => <option key={v.name} value={v.name}>{v.name.replace(/^Microsoft |^Google /, '')}{/natural|neural|premium|enhanced/i.test(v.name) ? ' ★' : ''}</option>)}
+              </select>
+            </label>
+          )}
+          <button type="button" className="btn ghost small" onClick={() => { primeSpeech(); speak('Hi! This is how I’ll read your questions.'); }}>Hear this voice</button>
+          <p className="muted small">
+            {isIOS ? 'For the most natural voice on iPhone, open Settings, Accessibility, Spoken Content, Voices, English, and download an Enhanced or Premium voice. It then shows up here.'
+              : 'Voices marked ★ are the most natural. On Chrome, the Google voices sound best; on Edge, the “Online (Natural)” ones.'}
+          </p>
+        </div>
+      )}
       <div className="voice-log" aria-live="polite">
         {msgs.map((m) => <p key={m.id} className={`vmsg ${m.who}`}>{m.text}</p>)}
         {interim && <p className="vmsg me interim">{interim}</p>}
@@ -180,8 +224,15 @@ export default function VoiceMode({ api, onClose }) {
         {!finished && <div className="voice-input">
           {canListen && (
             <button
-              type="button" className={`mic ${state}`} disabled={!waiting}
-              onClick={() => { if (micBlocked) setMicBlocked(false); blockedRef.current = false; if (listening) { abort.current?.abort(); setListening(false); } else { silent.current = 0; startListening(); } }}
+              type="button" className={`mic ${state} ${waiting && !listening && (tapMode || micBlocked) ? 'tap-me' : ''}`} disabled={!waiting}
+              onClick={() => {
+                if (micBlocked) setMicBlocked(false);
+                blockedRef.current = false;
+                if (listening) { abort.current?.abort(); listeningNow.current = false; setListening(false); return; }
+                silent.current = 0;
+                if (readRef.current) primeSpeech(); // this tap also unlocks speech for the next question
+                startListening(true);
+              }}
               aria-label={listening ? 'Stop listening' : 'Tap to talk'}
             >
               <span className="mic-dot" />
@@ -192,7 +243,7 @@ export default function VoiceMode({ api, onClose }) {
           </form>
         </div>}
         <p className="voice-status muted small">
-          {state === 'listening' ? 'Listening…' : state === 'speaking' ? 'Speaking… tap the mic to answer straight away' : waiting ? (canListen && !micBlocked ? 'Tap the mic to talk, or type' : 'Type your answer and press enter') : ' '}
+          {state === 'listening' ? 'Listening… I’ll stop when you pause' : state === 'speaking' ? 'Speaking… tap the mic to answer straight away' : waiting ? (canListen && !micBlocked ? (tapMode ? 'Tap the mic and answer, or type' : 'Tap the mic to talk, or type') : 'Type your answer and press enter') : ' '}
         </p>
         {!canListen && <p className="muted small">This browser can’t listen, so type your answers. Chrome, Edge and Safari support speaking.</p>}
       </div>

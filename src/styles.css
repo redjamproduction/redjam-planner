@@ -737,3 +737,9 @@ table.grid td.col-text .in { min-width: 7rem; }
 @media print { .voice, .voice-btn { display: none !important; } }
 .voice-again { display: flex; gap: .6rem; margin-bottom: .4rem; }
 .voice-again .btn { flex: 1; }
+.voice-settings { padding: .9rem 1.2rem 1rem; border-bottom: 1px solid var(--line-2); background: var(--bg); display: grid; gap: .7rem; }
+.voice-settings .switch-row { display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
+.voice-settings select { width: 100%; }
+.voice-settings p { margin: 0; }
+.mic.tap-me { background: var(--accent); border-color: var(--accent); }
+.mic.tap-me::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--accent); opacity: .5; animation: mic-pulse 1.8s ease-out infinite; }

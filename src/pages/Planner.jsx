@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { celebrateBig, chime, setSound, soundOn } from '../lib/celebrate.js';
-import { canSpeak } from '../lib/speech.js';
+import { primeSpeech } from '../lib/speech.js';
 
-const VoiceMode = lazy(() => import('../voice/VoiceMode.jsx'));
+const loadVoice = () => import('../voice/VoiceMode.jsx');
+const VoiceMode = lazy(loadVoice);
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
 import { deletePlanner, usePlanner } from '../lib/store.js';
@@ -50,6 +51,8 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
   const update = useCallback((...a) => { lastLocal.current = Date.now(); rawUpdate(...a); }, [rawUpdate]);
   const [sound, setSoundState] = useState(soundOn);
   const [voice, setVoice] = useState(false);
+  // Load voice mode quietly in the background so it opens instantly when tapped.
+  useEffect(() => { const id = setTimeout(() => { loadVoice().catch(() => {}); }, 2500); return () => clearTimeout(id); }, []);
   const dataRef = useRef(null);
   // Celebrate when one of *your* edits completes a section or passes a milestone.
   const prevProg = useRef(null);
@@ -138,8 +141,8 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
           <button
             type="button" className="voice-btn" aria-pressed={voice}
             onClick={() => {
-              // Unlock speech on iPhone: it must start from a tap.
-              if (canSpeak && !voice) { try { window.speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { /* ignore */ } }
+              // Unlock speech (iPhone and Chrome both want it to start from a tap).
+              if (!voice) primeSpeech();
               setVoice(!voice);
             }}
           >
