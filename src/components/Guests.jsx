@@ -14,7 +14,7 @@ export function guestStats(list = []) {
 }
 
 
-export function GuestsBlock({ block, value, onChange, t, planner }) {
+export function GuestsBlock({ block, value, onChange, t, planner, tables = [] }) {
   const list = value || [];
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('All');
@@ -43,11 +43,19 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
   const exportXlsx = async () => {
     const { writeXlsx, download } = await import('../lib/sheets.js');
     const [head, ...body] = tableRows();
-    download(writeXlsx([{ name: 'Guests', rows: [head.map((v) => ({ v, s: 'head' })), ...body], widths: [26, 10, 14, 28, 16, 36, 11, 11, 16, 20, 12, 14] }]), `${fileBase}.xlsx`);
+    download(writeXlsx([{ name: 'Guests', rows: [head.map((v) => ({ v, s: 'head' })), ...body], widths: [26, 20, 10, 14, 28, 16, 36, 11, 11, 16, 20, 12, 14] }]), `${fileBase}.xlsx`);
+  };
+  // Zola's own guest upload template, one row per household, ready for Add Guests > Upload Spreadsheet.
+  const exportZola = async () => {
+    const [{ toCsv: csv, download }, { zolaRows }] = await Promise.all([import('../lib/sheets.js'), import('../lib/zola.js')]);
+    const rows = zolaRows(list.map((g) => ({ ...g, name: t(g.name || '') })));
+    download(new Blob([csv(rows)], { type: 'text/csv;charset=utf-8' }), `${fileBase}-for-Zola.csv`);
   };
   const analyse = async (file) => {
-    const [{ readTable }, { guestsFromSheets }] = await Promise.all([import('../lib/sheets.js'), import('../lib/importers.js')]);
-    const res = guestsFromSheets(await readTable(file), { nameA: planner.nameA, nameB: planner.nameB, existing: list });
+    const [{ readTable }, { guestsFromSheets }, zola] = await Promise.all([import('../lib/sheets.js'), import('../lib/importers.js'), import('../lib/zola.js')]);
+    const sheets = await readTable(file);
+    if (zola.looksLikeZola(sheets, file.name)) return analyseZola(zola, sheets);
+    const res = guestsFromSheets(sheets, { nameA: planner.nameA, nameB: planner.nameB, existing: list });
     if (!res || (!res.guests.length && !res.skipped)) throw new Error('We couldn’t find any guest names in that file. It needs a column of names (or first and last names).');
     const n = res.guests.length;
     return {
@@ -60,6 +68,39 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
       choices: n ? [{ label: `Add ${n} guest${n === 1 ? '' : 's'}`, primary: true, run: () => onChange([...list, ...res.guests]), done: `Added ${n} guest${n === 1 ? '' : 's'}.` }] : [],
     };
   };
+  // A Zola file: bring in everyone, update people already here (same ids, so seats stay).
+  const analyseZola = ({ zolaGuests, mergeGuests }, sheets) => {
+    const res = zolaGuests(sheets, { nameA: planner.nameA, nameB: planner.nameB });
+    if (!res.guests.length) throw new Error('This looks like a Zola file, but we couldn’t find any guest names in it.');
+    const m = mergeGuests(list, res.guests);
+    const seated = new Set((tables || []).flatMap((x) => x.seats || []).filter(Boolean));
+    const nowDeclined = m.rsvpChanged.filter((g) => g.rsvp === 'Declined' && seated.has(g.id));
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const households = new Set(m.list.filter((g) => res.guests.some((x) => x.name === g.name || x.email === g.email)).map((g) => g.household || g.id)).size;
+    const lines = [
+      `${plural(res.guests.length, 'guest')} in ${plural(households, 'household')}.`,
+      m.added.length ? `${plural(m.added.length, 'new guest')} to add${m.added.length <= 4 ? `: ${m.added.map((g) => g.name).join(', ')}` : ''}.` : 'No new guests. Everyone is already on your list.',
+      ...(m.updated.length ? [`${m.updated.length} already here will be updated${m.rsvpChanged.length ? ` (${plural(m.rsvpChanged.length, 'new RSVP')}${m.mealChanged.length ? `, ${plural(m.mealChanged.length, 'meal choice')}` : ''})` : m.mealChanged.length ? ` (${plural(m.mealChanged.length, 'meal choice')})` : ''}.`] : []),
+      ...(res.events.length > 1 ? [`RSVPs for ${res.events.join(', ')}.`] : []),
+      ...(nowDeclined.length ? [`${nowDeclined.map((g) => g.name).join(', ')} ${nowDeclined.length === 1 ? 'has' : 'have'} now declined but still ${nowDeclined.length === 1 ? 'has a seat' : 'have seats'} in your seating chart.`] : []),
+    ];
+    const total = m.added.length + m.updated.length;
+    return {
+      title: 'This is a Zola guest list',
+      lines,
+      choices: total ? [{ label: m.added.length && m.updated.length ? 'Add and update' : m.added.length ? `Add ${plural(m.added.length, 'guest')}` : 'Update my list', primary: true, run: () => onChange(m.list), done: `Done. ${[m.added.length && `${plural(m.added.length, 'guest')} added`, m.updated.length && `${m.updated.length} updated`].filter(Boolean).join(', ')}.` }] : [],
+    };
+  };
+  // Other events from Zola (rehearsal, welcome party…): one quiet line, only when there are some.
+  const events = useMemo(() => {
+    const out = new Map();
+    for (const g of list) for (const e of g.events || []) {
+      if (!e.name || /wedding|reception|ceremony/i.test(e.name)) continue;
+      const c = out.get(e.name) || { name: e.name, attending: 0, invited: 0 };
+      c.invited++; if (e.rsvp === 'Attending') c.attending++; out.set(e.name, c);
+    }
+    return [...out.values()];
+  }, [list]);
 
   return (
     <Block
@@ -74,11 +115,12 @@ export function GuestsBlock({ block, value, onChange, t, planner }) {
         <div><strong>{stats.pending}</strong><span>Awaiting reply</span></div>
         <div><strong>{stats.declined}</strong><span>Declined</span></div>
       </div>
+      {events.length > 0 && <p className="muted small event-counts">{events.map((e) => `${e.name}: ${e.attending} of ${e.invited} attending`).join(' · ')}</p>}
       <SheetTools
         what="from Excel or CSV"
-        hint="Bring in a list from Excel, Google Sheets or another planner, or download yours to share."
+        hint="Bring in a list from Excel, Google Sheets, Zola or another planner, or download yours to share."
         analyse={analyse}
-        exports={[{ label: 'Download Excel', run: exportXlsx, disabled: !list.length }, { label: 'Download CSV', run: exportCsv, disabled: !list.length }]}
+        exports={[{ label: 'Download Excel', run: exportXlsx, disabled: !list.length }, { label: 'Download CSV', run: exportCsv, disabled: !list.length }, { label: 'Export for Zola', run: exportZola, disabled: !list.length }]}
       />
       <div className="toolbar">
         <input className="in" type="search" placeholder="Search guests" value={q} onChange={(e) => setQ(e.target.value)} />

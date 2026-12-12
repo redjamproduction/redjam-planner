@@ -419,6 +419,7 @@ export const BUDGET_SEED = [
 
 export const GUEST_FIELDS = [
   { k: 'name', label: 'Name' },
+  { k: 'household', label: 'Household' },
   { k: 'side', label: 'Side', type: 'select', options: ['', '{A}', '{B}', 'Both'] },
   { k: 'type', label: 'Friend / family', type: 'select', options: ['', 'Family', 'Friend', 'Work', 'Plus one'] },
   { k: 'email', label: 'Email', type: 'email' },

@@ -764,3 +764,4 @@ table.grid td.col-text .in { min-width: 7rem; }
 .live-type { margin-top: .6rem; }
 .live-type .in { width: 100%; }
 .vmsg.saved.undone { text-decoration: line-through; opacity: .6; }
+.event-counts { margin: -.6rem 0 1.1rem; letter-spacing: .02em; }

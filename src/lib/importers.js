@@ -125,7 +125,8 @@ const GUEST_COLS = {
   first: ['first name', 'first', 'given name', 'firstname', 'forename'],
   last: ['last name', 'last', 'surname', 'family name', 'lastname'],
   plus: ['plus one', 'plus one name', 'partner name', 'plus 1', 'companion', 'plus one guest'],
-  name: ['name', 'full name', 'guest', 'guest name', 'guests', 'names', 'invitee', 'who', 'household', 'party name'],
+  name: ['name', 'full name', 'guest', 'guest name', 'guests', 'names', 'invitee', 'who'],
+  household: ['household', 'household name', 'party', 'party name', 'family', 'group name'],
   email: ['email', 'e mail', 'email address'],
   phone: ['phone', 'mobile', 'cell', 'telephone', 'phone number'],
   street: ['address', 'street', 'street address', 'mailing address', 'address 1', 'address line 1', 'home address'],
@@ -143,12 +144,8 @@ const GUEST_COLS = {
   gift: ['gift received', 'gift', 'gifts', 'present'],
   thanked: ['thank you sent', 'thank you', 'thanked', 'thank you card', 'thank you note'],
 };
-const rsvpOf = (v) => {
-  const s = norm(v);
-  if (v === true || /^(y|yes|attending|accepted|accept|coming|confirmed|going|will attend|joyfully accepts?)/.test(s)) return 'Attending';
-  if (v === false || /^(n|no|declined|decline|not coming|regrets?|regretfully|can t|cannot|unable|won t)/.test(s)) return 'Declined';
-  return 'Pending';
-};
+// Shared with the Zola reader ("Not responded" is still waiting, not a no).
+import { rsvpOf } from './zola.js';
 const TYPES = { family: 'Family', friend: 'Friend', friends: 'Friend', work: 'Work', colleague: 'Work', coworker: 'Work', colleagues: 'Work', 'plus one': 'Plus one' };
 
 export function guestsFromSheets(sheets, { nameA = '', nameB = '', existing = [] } = {}) {
@@ -161,6 +158,7 @@ export function guestsFromSheets(sheets, { nameA = '', nameB = '', existing = []
   if (!best) return null;
   let { found: { row, map: m } } = best;
   const rows = best.s.rows;
+  if (m.name == null && m.first == null && m.household != null) { m.name = m.household; delete m.household; }
   if (m.name == null && m.first == null) {
     // No recognisable header: assume a plain list of names in the first column.
     row = -1; m = { name: 0 };
@@ -188,6 +186,7 @@ export function guestsFromSheets(sheets, { nameA = '', nameB = '', existing = []
     const addr = [text(r[m.street]), text(r[m.street2]), [text(r[m.city]), [text(r[m.state]), text(r[m.zip])].filter(Boolean).join(' ')].filter(Boolean).join(', '), text(r[m.country])].filter(Boolean).join(', ');
     const g = {
       id: uid(), name,
+      household: m.household != null ? text(r[m.household]) : '',
       side: m.side != null ? sideOf(r[m.side]) : '',
       type: m.type != null ? typeOf(r[m.type]) : '',
       email: text(r[m.email]),
@@ -207,9 +206,9 @@ export function guestsFromSheets(sheets, { nameA = '', nameB = '', existing = []
     const plus = text(r[m.plus]);
     if (plus && !truthy(plus) && !/^(n|no|none|-|0|1|2)$/i.test(plus) && !known.has(norm(plus))) {
       known.add(norm(plus));
-      guests.push({ id: uid(), name: plus, type: 'Plus one', rsvp: g.rsvp, ...(g.side ? { side: g.side } : {}) });
+      guests.push({ id: uid(), name: plus, type: 'Plus one', plusOf: g.id, rsvp: g.rsvp, ...(g.side ? { side: g.side } : {}), ...(g.household ? { household: g.household } : {}) });
     }
   }
-  const labels = { name: 'Name', first: 'First name', last: 'Last name', email: 'Email', phone: 'Phone', street: 'Address', city: 'City', side: 'Side', type: 'Friend / family', invited: 'Invite sent', rsvp: 'RSVP', meal: 'Meal', dietary: 'Dietary needs', gift: 'Gift', thanked: 'Thank you', plus: 'Plus one' };
+  const labels = { name: 'Name', household: 'Household', first: 'First name', last: 'Last name', email: 'Email', phone: 'Phone', street: 'Address', city: 'City', side: 'Side', type: 'Friend / family', invited: 'Invite sent', rsvp: 'RSVP', meal: 'Meal', dietary: 'Dietary needs', gift: 'Gift', thanked: 'Thank you', plus: 'Plus one' };
   return { guests: guests.slice(0, 2000), skipped, matched: Object.keys(labels).filter((k) => m[k] != null).map((k) => labels[k]) };
 }
