@@ -22,7 +22,7 @@ function fakeSession(id, log) {
 }
 
 async function setup({ openImpl } = {}) {
-  const log = []; const sessions = []; const states = [];
+  const log = []; const sessions = []; const states = []; const texts = [];
   let n = 0;
   const first = fakeSession(n++, log); sessions.push(first);
   const opens = [];
@@ -31,8 +31,8 @@ async function setup({ openImpl } = {}) {
   const errors = [];
   const ctrl = await runLink({ first, open, opening: 'hi', now, wait: () => tick(1),
     makeAudio: (c) => { cb = c; return audio; },
-    handlers: { onState: (s) => states.push(s), onText: () => {}, onTool: async () => ({ ok: true }), onLevel: () => {}, onError: (e, o) => errors.push([e.message, o]) } });
-  return { ctrl, sessions, opens, states, errors, log, mic: (c) => cb.onChunk(c), level: (l) => cb.onLevel(l), audio };
+    handlers: { onState: (s) => states.push(s), onText: (x) => texts.push(x), onTool: async () => ({ ok: true }), onLevel: () => {}, onError: (e, o) => errors.push([e.message, o]) } });
+  return { texts, ctrl, sessions, opens, states, errors, log, mic: (c) => cb.onChunk(c), level: (l) => cb.onLevel(l), audio };
 }
 
 // 1. goAway at a quiet moment hands over with the latest handle, no greeting, no apology.
@@ -170,6 +170,32 @@ async function setup({ openImpl } = {}) {
   assert.equal(t.opens[0].handle, null);
   assert.deepEqual(t.sessions[1].sent, ['new voice']);
   console.log('ok 11 voice change');
+  await t.ctrl.stop();
+}
+// 12. Google still thinks the old line is connected: retry the handle before starting fresh.
+{
+  clock = 0;
+  const t = await setup({ openImpl: (o, i) => (o.handle && i < 3 ? new Error('Handshake failed. Reason: 1008 BidiGenerateContent session is already connected to an existing client') : null) });
+  t.sessions[0].push({ type: 'sessionResumptionUpdate', resumable: true, newHandle: 'h' }); await tick();
+  clock = 60000; t.sessions[0].end('1006'); await tick(50);
+  assert.deepEqual(t.opens.map((o) => o.handle), ['h', 'h', 'h']);
+  assert.equal(t.errors.length, 0);
+  console.log('ok 12 waits for Google to let go of the old line, then resumes');
+  await t.ctrl.stop();
+}
+// 13. Placeholder transcripts never reach the screen.
+{
+  clock = 0;
+  const t = await setup();
+  t.sessions[0].push({ type: 'serverContent', outputTranscription: { text: '<no speech detected>' } });
+  t.sessions[0].push({ type: 'serverContent', turnComplete: true });
+  await tick();
+  assert.equal(t.texts.length, 0, JSON.stringify(t.texts));
+  t.sessions[0].push({ type: 'serverContent', outputTranscription: { text: 'Hello there' } });
+  t.sessions[0].push({ type: 'serverContent', turnComplete: true });
+  await tick();
+  assert.equal(t.texts.at(-1).text, 'Hello there');
+  console.log('ok 13 placeholder transcript hidden');
   await t.ctrl.stop();
 }
 console.log('all passed');

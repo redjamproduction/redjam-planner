@@ -78,6 +78,11 @@ export async function runLink({ first, open, makeAudio, opening, handlers, now =
 
   async function handle_(s, msg) {
     if (msg.type === 'serverContent') {
+      // Google sometimes sends placeholders like "<no speech detected>" (seen after a resume): never show them.
+      for (const k of ['inputTranscription', 'outputTranscription']) {
+        if (msg[k]?.text) msg = { ...msg, [k]: { ...msg[k], text: msg[k].text.replace(/<[^<>]{1,40}>/g, '') } };
+        if (msg[k] && !msg[k].text.trim() && !/\s/.test(msg[k].text)) msg = { ...msg, [k]: undefined };
+      }
       if (msg.interrupted) { audio.stopPlayback(); flushModel(); modelBusy = false; }
       if (msg.inputTranscription?.text) {
         heard(); awaitingReply = true;
@@ -163,12 +168,14 @@ export async function runLink({ first, open, makeAudio, opening, handlers, now =
     const midReply = modelBusy || toolBusy || awaitingReply;
     flushUser(); flushModel(); modelBusy = false; awaitingReply = false;
     if (old) send(() => old.close());
-    let s = null; let delay = 800; let tries = 0; let last = null;
+    let s = null; let delay = 800; let tries = 0; let handleTries = 0; let last = null;
     while (!stopped && !s) {
       const h = fresh ? null : handle;
       try { s = await open({ handle: h, continuing: true }); } catch (e) {
         last = e;
         if (isFatal(errText(e))) { switching = false; fail(e); return; }
+        // Right after a drop Google can still think the old line is connected: give it a moment.
+        if (h && /already connected/i.test(errText(e)) && handleTries < 3) { handleTries++; await wait(1500 * handleTries); continue; }
         // A handle can expire (Google keeps it for a while only): start fresh with a recap instead.
         if (h) { handle = null; continue; }
         if (++tries >= 6) { switching = false; fail(last); return; }
@@ -213,7 +220,7 @@ export async function runLink({ first, open, makeAudio, opening, handlers, now =
     },
     sendText(text) {
       if (stopped) return;
-      heard(); audio.stopPlayback();
+      heard(); audio.stopPlayback(); awaitingReply = true;
       if (session && !switching) send(() => session.send(text, true));
       else { queuedText = text; wake(); }
     },
