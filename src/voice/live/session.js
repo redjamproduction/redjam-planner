@@ -5,6 +5,7 @@ import { app } from '../../lib/firebase.js';
 import { LIVE, liveVoice } from './config.js';
 import { openAudio } from './audio.js';
 import { DECLARATIONS } from './tools.js';
+import { runLink } from './link.js';
 
 let appCheckReady = null;
 async function ensureAppCheck() {
@@ -20,33 +21,53 @@ async function ensureAppCheck() {
 }
 
 /**
- * Start talking. Returns a controller. Calls:
- *  onState('connecting'|'listening'|'thinking'|'speaking'|'closed'), onText({who, text, final}),
- *  onTool(call) -> result (async), onLevel(level), onError(err, {fatal}).
+ * Start talking. Returns a controller (see link.js). buildInstruction(recap) gives the system
+ * instruction, with a recap of the conversation so far when a line has to start fresh. Calls:
+ *  onState('connecting'|'listening'|'thinking'|'speaking'|'resting'|'closed'), onText({who, text, final}),
+ *  onTool(call) -> result (async), onLevel(level), recap() -> text, onError(err, {fatal}).
  */
-export async function startLive({ audioCtx, systemInstruction, opening, handlers }) {
-  const { onState, onText, onTool, onLevel, onError } = handlers;
+export async function startLive({ audioCtx, buildInstruction, opening, handlers }) {
+  const { onState } = handlers;
   onState('connecting');
   // A test hook: lets automated tests stand in for Gemini without a network.
   const fake = typeof window !== 'undefined' && window.__RJ_FAKE_LIVE;
-  let session;
-  if (fake) session = await fake.connect({ systemInstruction, tools: DECLARATIONS });
+  let ai = null; let modelName = LIVE.model;
+  const instructionFor = (handle, continuing) => buildInstruction(continuing && !handle ? (handlers.recap?.() || '') : null);
+  // Every new line uses the voice chosen now, the planner as it is now and, when it can, Google's
+  // resumption handle, so Gemini remembers the whole conversation.
+  const open = async ({ handle = null, continuing = false } = {}) => {
+    const systemInstruction = instructionFor(handle, continuing);
+    if (fake) return fake.connect({ systemInstruction, tools: DECLARATIONS, resumption: handle ? { handle } : {} });
+    lastClose = '';
+    try { return withWhy(await connectModel(ai, modelName, systemInstruction, handle)); } catch (e) {
+      throw new Error(`${e?.message || e}${lastClose ? ` Reason: ${lastClose}` : ''}`);
+    }
+  };
+
+  let first;
+  if (fake) first = await open();
   else {
     await ensureAppCheck();
-    const ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
+    ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
     watchCloses();
     let lastErr = null;
     for (const name of [LIVE.model, ...LIVE.fallbackModels]) {
-      lastClose = '';
-      try { session = await connectModel(ai, name, systemInstruction); lastErr = null; break; } catch (e) {
-        // Google says why it closed the line; keep it, and try the next model only if this one isn't offered.
-        lastErr = new Error(`${e?.message || e}${lastClose ? ` Reason: ${lastClose}` : ''}`);
+      modelName = name;
+      try { first = await open(); lastErr = null; break; } catch (e) {
+        // Google says why it closed the line; try the next model only if this one isn't offered.
+        lastErr = e;
         if (!/model|not found|not supported|unsupported|404/i.test(lastClose)) break;
       }
     }
     if (lastErr) throw lastErr;
   }
-  return run(session, { audioCtx, opening, handlers, fake });
+  return runLink({
+    first,
+    open,
+    opening,
+    handlers,
+    makeAudio: (cb) => (fake?.audio ? fake.audio(cb) : openAudio(audioCtx, cb)),
+  });
 }
 
 let lastClose = '';
@@ -62,96 +83,38 @@ function watchCloses() {
       this.addEventListener('message', async (e) => {
         if (!first) return; first = false;
         const text = typeof e.data === 'string' ? e.data : await e.data?.text?.().catch(() => '');
-        if (text && !text.includes('setupComplete')) lastClose = `message ${String(text).slice(0, 300)}`;
+        if (text && !text.includes('setupComplete')) { this.__rjWhy = `message ${String(text).slice(0, 300)}`; lastClose = this.__rjWhy; }
       });
-      this.addEventListener('close', (e) => { if (!lastClose && e.reason !== 'Handshake failure' && (e.reason || e.code !== 1000)) lastClose = `${e.code}${e.reason ? ` ${e.reason}` : ''}`; });
+      this.addEventListener('close', (e) => {
+        if (this.__rjWhy || e.reason === 'Handshake failure' || (!e.reason && e.code === 1000)) return;
+        this.__rjWhy = `${e.code}${e.reason ? ` ${e.reason}` : ''}`;
+        if (!lastClose) lastClose = this.__rjWhy;
+      });
     }
   };
 }
 
-function connectModel(ai, modelName, systemInstruction) {
-    const model = getLiveGenerativeModel(ai, {
-      model: modelName,
-      systemInstruction,
-      tools: [{ functionDeclarations: DECLARATIONS }],
-      generationConfig: {
-        responseModalities: [ResponseModality.AUDIO],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: liveVoice() } } },
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-      },
-    });
-    return model.connect();
+/** Lets the link read why Google closed this particular line. */
+function withWhy(session) {
+  session.why = () => session._webSocketHandler?.ws?.__rjWhy || '';
+  return session;
 }
 
-async function run(session, { audioCtx, opening, handlers, fake }) {
-  const { onState, onText, onTool, onLevel, onError } = handlers;
-  let closed = false; let userTurn = ''; let modelTurn = ''; let dropAudio = false;
-  const audio = fake?.audio ? fake.audio({ onPlaying }) : await openAudio(audioCtx, {
-    onChunk: (chunk) => { if (!closed) session.sendAudioRealtime(chunk).catch(() => {}); },
-    onLevel,
-    onPlaying,
-  });
-  function onPlaying(p) { if (!closed) onState(p ? 'speaking' : 'listening'); }
-
-  const flushUser = () => { if (userTurn.trim()) onText({ who: 'me', text: userTurn.trim(), final: true }); userTurn = ''; };
-  const flushModel = () => { if (modelTurn.trim()) onText({ who: 'claude', text: modelTurn.trim(), final: true }); modelTurn = ''; };
-
-  const loop = (async () => {
-    try {
-      for await (const msg of session.receive()) {
-        if (closed) break;
-        if (msg.type === 'serverContent') {
-          if (msg.interrupted) { audio.stopPlayback(); flushModel(); }
-          if (msg.inputTranscription?.text) {
-            userTurn += msg.inputTranscription.text;
-            onText({ who: 'me', text: userTurn.trim(), final: false });
-            if (!audio.playing) onState('thinking');
-          }
-          if (msg.outputTranscription?.text) {
-            if (userTurn) flushUser();
-            modelTurn += msg.outputTranscription.text;
-            onText({ who: 'claude', text: modelTurn.trim(), final: false });
-          }
-          const parts = msg.modelTurn?.parts || [];
-          for (const part of parts) {
-            if (part.inlineData?.mimeType?.startsWith('audio/') && !dropAudio) { if (userTurn) flushUser(); audio.play(part.inlineData.data); }
-          }
-          if (msg.turnComplete) { flushUser(); flushModel(); dropAudio = false; if (!audio.playing) onState('listening'); }
-        } else if (msg.type === 'toolCall') {
-          flushUser();
-          const responses = [];
-          for (const call of msg.functionCalls || []) {
-            const response = await onTool(call);
-            responses.push({ id: call.id, name: call.name, response: response || { ok: true } });
-          }
-          if (!closed) await session.sendFunctionResponses(responses);
-        }
-      }
-      if (!closed) onError(new Error('closed'), { fatal: false, ended: true });
-    } catch (e) {
-      if (!closed) onError(e, { fatal: false, ended: true });
-    }
-  })();
-
-  // Let Gemini speak first.
-  await session.send(opening, true);
-  onState('thinking');
-
-  return {
-    /** The couple tapped while the planner was talking: stop and listen. */
-    interrupt() { audio.stopPlayback(); dropAudio = true; flushModel(); onState('listening'); },
-    mute(m) { audio.setMuted(m); },
-    /** Tell Gemini something that happened on screen (like an undo), without the couple saying it. */
-    note(text) { if (!closed) session.send(text, true).catch(() => {}); },
-    sendText(text) { if (!closed) { audio.stopPlayback(); session.send(text, true).catch(() => {}); } },
-    async stop() {
-      if (closed) return;
-      closed = true;
-      audio.close();
-      try { await session.close(); } catch { /* already closed */ }
-      await Promise.race([loop, new Promise((r) => setTimeout(r, 500))]);
-      onState('closed');
+function connectModel(ai, modelName, systemInstruction, handle) {
+  const model = getLiveGenerativeModel(ai, {
+    model: modelName,
+    systemInstruction,
+    tools: [{ functionDeclarations: DECLARATIONS }],
+    generationConfig: {
+      responseModalities: [ResponseModality.AUDIO],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: liveVoice() } } },
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+      // Without this, Google caps an audio conversation at about 15 minutes. With it, the oldest
+      // turns are trimmed as needed (the instructions are always kept), so it can run on and on.
+      contextWindowCompression: { slidingWindow: {} },
     },
-  };
+  });
+  // An empty object switches on session resumption; a handle picks up a previous conversation.
+  return model.connect(handle ? { handle } : {});
 }

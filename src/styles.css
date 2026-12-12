@@ -758,6 +758,8 @@ table.grid td.col-text .in { min-width: 7rem; }
 .live-orb.thinking .orb-core, .live-orb.connecting .orb-core { animation: pulse 1.2s ease-in-out infinite; transform: scale(.6); }
 .live-orb.muted { filter: grayscale(1) brightness(1.4); box-shadow: none; }
 .live-orb.muted .orb-core { transform: scale(.5); }
+.live-orb.resting { opacity: .75; }
+.live-orb.resting .orb-core { transform: scale(.55); animation: orb-breathe 3.2s ease-in-out infinite alternate; }
 @keyframes orb-breathe { from { transform: scale(.7); } to { transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { .live-orb::after, .live-orb .orb-core { animation: none !important; } }
 .voice.live .voice-status { text-align: center; }

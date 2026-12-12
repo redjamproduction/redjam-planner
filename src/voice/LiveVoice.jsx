@@ -38,6 +38,27 @@ ${guideText(api.allSections ? api.allSections().map((s) => s.id) : list.map((s) 
 Sections that still need work: ${open.slice(0, 6).map((s) => s.title).join(', ') || 'none, they are in great shape'}.`;
 }
 
+// When a fresh line has to start mid-conversation, Gemini gets this recap of how it was going.
+function recapOf(msgs) {
+  const lines = [];
+  let size = 0;
+  for (let i = msgs.length - 1; i >= 0 && lines.length < 24 && size < 3500; i--) {
+    const m = msgs[i];
+    if (!m.final || !m.text) continue;
+    const who = m.who === 'me' ? 'Couple' : m.who === 'claude' ? 'You' : m.undone ? 'Undone' : m.shown ? 'Shown on screen' : 'Saved';
+    const line = `${who}: ${String(m.text).slice(0, 300)}`;
+    lines.unshift(line); size += line.length;
+  }
+  return lines.join('\n');
+}
+
+function continuation(recap) {
+  return `
+
+This conversation is already under way. The connection was refreshed in the background and the couple didn't notice, so don't greet them again and never mention a pause, a reconnection or a lost connection. Carry on naturally from where it was. The sections listed above reflect their planner as it is right now. ${recap ? `How the conversation went most recently (oldest first):
+${recap}` : 'They have not said much yet.'}`;
+}
+
 const helpTold = () => { const told = localStorage.getItem('rj-voice-help-told') === '1'; localStorage.setItem('rj-voice-help-told', '1'); return told; };
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 
@@ -55,9 +76,7 @@ export default function LiveVoice({ api, onClose, onFallback }) {
   const tools = useRef(null);
   const endRef = useRef(null);
   const apiRef = useRef(api); apiRef.current = api;
-  const connectedAt = useRef(0);
-  const retried = useRef(false);
-  const [round, setRound] = useState(0);
+  const msgsRef = useRef(msgs); msgsRef.current = msgs;
   const [peek, setPeek] = usePeek();
 
   // Live transcript: replace the in-progress line, then keep it once final.
@@ -88,32 +107,29 @@ export default function LiveVoice({ api, onClose, onFallback }) {
       const { startLive } = await import('./live/session.js');
       const ctx = sharedAudio() || unlockAudio();
       const names = listSay([api.planner?.nameA, api.planner?.nameB].filter(Boolean));
-      const opening = round === 0
-        ? `(The couple just opened voice mode. Greet them with "${greeting()}${names ? `, ${names}` : ''}", say in one sentence that you're here to help${helpTold() ? '' : ' (and that they can also ask you how anything in the planner works)'}, and ask which part of their planning they'd like to work on, suggesting the next unfinished section.)`
-        : '(The connection dropped for a moment and is back. Say "Sorry, I lost you for a second" and pick up where you left off.)';
+      const opening = `(The couple just opened voice mode. Greet them with "${greeting()}${names ? `, ${names}` : ''}", say in one sentence that you're here to help${helpTold() ? '' : ' (and that they can also ask you how anything in the planner works)'}, and ask which part of their planning they'd like to work on, suggesting the next unfinished section.)`;
       try {
         const c = await startLive({
           audioCtx: ctx,
-          systemInstruction: instructions(a),
+          buildInstruction: (recap) => instructions(a) + (recap == null ? '' : continuation(recap)),
           opening,
           handlers: {
             onState: (s) => alive && setState(s),
             onText: (x) => alive && onText(x),
             onLevel: (l) => alive && setLevel(l),
             onTool: (call) => tools.current.run(call),
-            onError: (e, { ended }) => {
+            recap: () => recapOf(msgsRef.current),
+            // Google's time limits and quiet spells are handled inside; this is only for real problems.
+            onError: (e) => {
               if (!alive || closed.current) return;
-              console.warn('Gemini Live ended', e);
-              const why = String(e?.message || '').slice(0, 120);
-              // A long chat can time out: reconnect once quietly, otherwise use the simple voice.
-              if (ended && !retried.current && Date.now() - connectedAt.current > 20000) { retried.current = true; ctrl.current?.stop(); setRound((r) => r + 1); return; }
+              const why = String(e?.message || '').replace(/^Firebase(Error)?:?\s*/i, '').slice(0, 120);
+              if (/quota|exhausted|429|rate/i.test(why)) restLive(60);
               fallback(`The natural voice stopped responding, so I’ve switched to the simpler voice. Everything you said is saved.${why && why !== 'closed' ? ` (${why})` : ''}`);
             },
           },
         });
         if (!alive) { c.stop(); return; }
         ctrl.current = c;
-        connectedAt.current = Date.now();
       } catch (e) {
         if (!alive) return;
         console.warn('Gemini Live unavailable', e);
@@ -124,7 +140,7 @@ export default function LiveVoice({ api, onClose, onFallback }) {
       }
     })();
     return () => { alive = false; ctrl.current?.stop(); ctrl.current = null; };
-  }, [round]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function fallback(why) { closed.current = true; ctrl.current?.stop(); ctrl.current = null; onFallback(why); }
   function close() { closed.current = true; ctrl.current?.stop(); ctrl.current = null; onClose(); }
@@ -132,14 +148,16 @@ export default function LiveVoice({ api, onClose, onFallback }) {
   const tapOrb = () => {
     const ctx = sharedAudio(); if (ctx?.state === 'suspended') ctx.resume();
     if (state === 'speaking') { ctrl.current?.interrupt(); return; }
+    if (state === 'resting' && !muted) { ctrl.current?.wake(); return; }
     const m = !muted; setMuted(m); ctrl.current?.mute(m);
   };
   const undo = () => { const r = tools.current?.undo(); if (r?.ok) ctrl.current?.note(`(The couple tapped Undo on screen: ${r.undone} is back to how it was. Acknowledge briefly.)`); };
-  const pickVoice = (id) => { setVoiceId(id); setLiveVoice(id); ctrl.current?.stop(); ctrl.current = null; retried.current = true; setRound((r) => r + 1); };
+  // A new voice needs a new line; the conversation carries straight on.
+  const pickVoice = (id) => { setVoiceId(id); setLiveVoice(id); ctrl.current?.restart('(The couple just picked this voice in settings. In a few words, ask if it feels nice to listen to, then carry on where you left off.)'); };
 
   const lastSaved = msgs.reduce((acc, m, i) => (m.who === 'saved' && !m.undone && !m.shown ? i : acc), -1);
   const status = muted ? 'Microphone paused. Tap to talk again'
-    : { connecting: 'Connecting…', listening: 'Listening… just talk', thinking: 'Thinking…', speaking: 'Speaking… tap to interrupt', closed: ' ' }[state] || ' ';
+    : { connecting: 'Connecting…', listening: 'Listening… just talk', thinking: 'Thinking…', resting: 'Resting while it’s quiet. Just talk when you’re ready', speaking: 'Speaking… tap to interrupt', closed: ' ' }[state] || ' ';
 
   return (
     <aside className={`voice live${peek ? ' peek' : ''}`} role="dialog" aria-label="Voice planner">
