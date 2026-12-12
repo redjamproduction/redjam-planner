@@ -22,7 +22,7 @@ function fakeSession(id, log) {
 }
 
 async function setup({ openImpl } = {}) {
-  const log = []; const sessions = []; const states = [];
+  const log = []; const sessions = []; const states = []; const texts = [];
   let n = 0;
   const first = fakeSession(n++, log); sessions.push(first);
   const opens = [];
@@ -31,8 +31,8 @@ async function setup({ openImpl } = {}) {
   const errors = [];
   const ctrl = await runLink({ first, open, opening: 'hi', now, wait: () => tick(1),
     makeAudio: (c) => { cb = c; return audio; },
-    handlers: { onState: (s) => states.push(s), onText: () => {}, onTool: async () => ({ ok: true }), onLevel: () => {}, onError: (e, o) => errors.push([e.message, o]) } });
-  return { ctrl, sessions, opens, states, errors, log, mic: (c) => cb.onChunk(c), level: (l) => cb.onLevel(l), audio };
+    handlers: { onState: (s) => states.push(s), onText: (x) => texts.push(x), onTool: async () => ({ ok: true }), onLevel: () => {}, onError: (e, o) => errors.push([e.message, o]) } });
+  return { texts, ctrl, sessions, opens, states, errors, log, mic: (c) => cb.onChunk(c), level: (l) => cb.onLevel(l), audio };
 }
 
 // 1. goAway at a quiet moment hands over with the latest handle, no greeting, no apology.
@@ -170,6 +170,48 @@ async function setup({ openImpl } = {}) {
   assert.equal(t.opens[0].handle, null);
   assert.deepEqual(t.sessions[1].sent, ['new voice']);
   console.log('ok 11 voice change');
+  await t.ctrl.stop();
+}
+// 12. Google refuses a resume right after a cut-off ("already connected"): go fresh at once.
+{
+  clock = 0;
+  const t = await setup({ openImpl: (o) => (o.handle ? new Error('Handshake failed. Reason: 1008 BidiGenerateContent session is already connected to an existing client') : null) });
+  t.sessions[0].push({ type: 'sessionResumptionUpdate', resumable: true, newHandle: 'h' }); await tick();
+  clock = 60000; t.sessions[0].end('1006'); await tick(50);
+  assert.deepEqual(t.opens.map((o) => o.handle), ['h', null]);
+  assert.equal(t.errors.length, 0);
+  console.log('ok 12 refused resume -> fresh line straight away');
+  await t.ctrl.stop();
+}
+
+// 12b. A slow resume is abandoned after a moment; the late line is closed.
+{
+  clock = 0;
+  const t = await setup({ openImpl: (o) => (o.handle ? new Promise((r) => setTimeout(r, 2700)) : null) });
+  t.sessions[0].push({ type: 'sessionResumptionUpdate', resumable: true, newHandle: 'h' }); await tick();
+  clock = 60000; t.sessions[0].end('1006');
+  await tick(2600);
+  assert.deepEqual(t.opens.map((o) => o.handle), ['h', null]);
+  await tick(300);
+  assert.ok(t.log.includes('close 2'), 'late resumed line closed: ' + t.log);
+  assert.equal(t.errors.length, 0);
+  console.log('ok 12b slow resume abandoned');
+  await t.ctrl.stop();
+}
+
+// 13. Placeholder transcripts never reach the screen.
+{
+  clock = 0;
+  const t = await setup();
+  t.sessions[0].push({ type: 'serverContent', outputTranscription: { text: '<no speech detected>' } });
+  t.sessions[0].push({ type: 'serverContent', turnComplete: true });
+  await tick();
+  assert.equal(t.texts.length, 0, JSON.stringify(t.texts));
+  t.sessions[0].push({ type: 'serverContent', outputTranscription: { text: 'Hello there' } });
+  t.sessions[0].push({ type: 'serverContent', turnComplete: true });
+  await tick();
+  assert.equal(t.texts.at(-1).text, 'Hello there');
+  console.log('ok 13 placeholder transcript hidden');
   await t.ctrl.stop();
 }
 console.log('all passed');
