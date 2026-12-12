@@ -20,6 +20,7 @@ import { AutoTextarea, Block, BlockCtx, ConfirmBtn, money, openBus, useIsMobile 
 import { AestheticBlock } from '../components/Aesthetic.jsx';
 import Board from './Board.jsx';
 import { go } from '../lib/route.js';
+import { spotlight } from '../lib/spotlight.js';
 
 
 const isFilled = (v) => {
@@ -168,6 +169,15 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
                 sections: () => visibleSections(dataRef.current || {}),
                 progressOf: (s) => sectionProgress(s, dataRef.current || {}),
                 goSection: (id) => { if (sectionId !== id) go(`/p/${pid}/${id}`); },
+                allSections: () => sectionsOf(dataRef.current || {}),
+                // Pages that aren't sections: home (overview), board, customize, settings.
+                goPlace: (place) => { const to = place === 'home' ? 'home' : place; if (sectionId !== to) go(to === 'home' ? `/p/${pid}` : `/p/${pid}/${to}`); },
+                // Point at something on the page now on screen (after any navigation has happened).
+                spotlight: (spot) => setTimeout(() => {
+                  const id = window.location.hash.split('/')[3];
+                  const sec = id ? sectionsOf(dataRef.current || {}).find((x) => x.id === id) : null;
+                  spotlight(spot, { section: sec, blockId, isHidden: (b) => isBlockHidden(dataRef.current || {}, sec.id, b) });
+                }, 300),
                 focusBlock: (secId, b) => setTimeout(() => {
                   const bid = blockId(b);
                   openBus.dispatchEvent(new CustomEvent('set', { detail: { ids: [`${secId}:${bid}`], open: true } }));

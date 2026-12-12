@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createTools } from './live/tools.js';
 import { LIVE_VOICES, liveVoice, restLive, setLiveVoice } from './live/config.js';
 import { sharedAudio, unlockAudio } from './live/unlock.js';
+import { guideText, PLACES } from './guide.js';
+import { usePeek } from './peek.js';
 
 const listSay = (arr) => (arr.length <= 1 ? arr.join('') : `${arr.slice(0, -1).join(', ')} and ${arr[arr.length - 1]}`);
 
@@ -23,11 +25,20 @@ How to work:
 - If they are unsure, offer a gentle suggestion or say you can come back to it. Don't present prices or vendor names as facts.
 - Follow their section order: ${list.map((s) => `${s.id} (${s.title})`).join(', ')}. When a section is finished, suggest the next unfinished one in that order. Only these sections exist; hidden ones are left out on purpose.
 - If they say undo, call undo_last. If they want to stop, thank them warmly, then call end_conversation.
-- Stay on wedding planning. If asked about something else, kindly steer back.
+- Stay on wedding planning and on how to use this planner. If asked about something else, kindly steer back.
+
+Helping them use the app:
+- When they ask how to do something in the planner (hide or reorder sections, add their own section, import a spreadsheet, invite their partner and so on), first call show_on_screen to open the right page and point at the right spot, then explain in one or two short steps using the exact button names from the guide below. Then ask if they'd like help with anything else there.
+- If a tool can do it for them (adding guests, costs, tasks, seats, colors), offer to do it by voice instead.
+- Hiding, reordering, adding sections or parts, importing or downloading files, adding photos, inviting a partner and changing the wedding date are done by tapping on screen; you can't do those yourself, so guide them gently.
+- Only describe buttons and features from the guide. If something isn't there, say so kindly and suggest the closest thing. Never make them feel they did something wrong.
+
+${guideText(api.allSections ? api.allSections().map((s) => s.id) : list.map((s) => s.id))}
 
 Sections that still need work: ${open.slice(0, 6).map((s) => s.title).join(', ') || 'none, they are in great shape'}.`;
 }
 
+const helpTold = () => { const told = localStorage.getItem('rj-voice-help-told') === '1'; localStorage.setItem('rj-voice-help-told', '1'); return told; };
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 
 export default function LiveVoice({ api, onClose, onFallback }) {
@@ -47,6 +58,7 @@ export default function LiveVoice({ api, onClose, onFallback }) {
   const connectedAt = useRef(0);
   const retried = useRef(false);
   const [round, setRound] = useState(0);
+  const [peek, setPeek] = usePeek();
 
   // Live transcript: replace the in-progress line, then keep it once final.
   const onText = ({ who, text: line, final }) => setMsgs((m) => {
@@ -64,17 +76,20 @@ export default function LiveVoice({ api, onClose, onFallback }) {
     const a = {
       t: (s) => apiRef.current.t(s), getData: () => apiRef.current.getData(), update: (...x) => apiRef.current.update(...x),
       sections: () => apiRef.current.sections(), progressOf: (s) => apiRef.current.progressOf(s),
-      goSection: (id) => { apiRef.current.goSection(id); const s = apiRef.current.sections().find((x) => x.id === id); if (s) setContext(s.title); },
+      goSection: (id) => { apiRef.current.goSection(id); const s = (apiRef.current.allSections?.() || apiRef.current.sections()).find((x) => x.id === id); if (s) setContext(s.title); },
+      allSections: () => apiRef.current.allSections?.() || apiRef.current.sections(),
+      goPlace: (place) => { apiRef.current.goPlace?.(place); setContext({ home: 'Your overview', board: 'Planning board', customize: 'Reorder & customize', settings: 'Settings & sharing' }[place] || PLACES[place] || ''); },
+      spotlight: (spot) => apiRef.current.spotlight?.(spot),
       focusBlock: (...x) => apiRef.current.focusBlock?.(...x), celebrate: () => apiRef.current.celebrate?.(),
       get planner() { return apiRef.current.planner; }, get timeline() { return apiRef.current.timeline; },
     };
-    tools.current = tools.current || createTools(a, { onChange: (n) => note({ text: n.text, undo: n.undo }), onEnd: () => close() });
+    tools.current = tools.current || createTools(a, { onChange: (n) => note({ text: n.text, undo: n.undo, shown: n.shown }), onEnd: () => close() });
     (async () => {
       const { startLive } = await import('./live/session.js');
       const ctx = sharedAudio() || unlockAudio();
       const names = listSay([api.planner?.nameA, api.planner?.nameB].filter(Boolean));
       const opening = round === 0
-        ? `(The couple just opened voice mode. Greet them with "${greeting()}${names ? `, ${names}` : ''}", say in one sentence that you're here to help, and ask which part of their planning they'd like to work on, suggesting the next unfinished section.)`
+        ? `(The couple just opened voice mode. Greet them with "${greeting()}${names ? `, ${names}` : ''}", say in one sentence that you're here to help${helpTold() ? '' : ' (and that they can also ask you how anything in the planner works)'}, and ask which part of their planning they'd like to work on, suggesting the next unfinished section.)`
         : '(The connection dropped for a moment and is back. Say "Sorry, I lost you for a second" and pick up where you left off.)';
       try {
         const c = await startLive({
@@ -122,18 +137,19 @@ export default function LiveVoice({ api, onClose, onFallback }) {
   const undo = () => { const r = tools.current?.undo(); if (r?.ok) ctrl.current?.note(`(The couple tapped Undo on screen: ${r.undone} is back to how it was. Acknowledge briefly.)`); };
   const pickVoice = (id) => { setVoiceId(id); setLiveVoice(id); ctrl.current?.stop(); ctrl.current = null; retried.current = true; setRound((r) => r + 1); };
 
-  const lastSaved = msgs.reduce((acc, m, i) => (m.who === 'saved' && !m.undone ? i : acc), -1);
+  const lastSaved = msgs.reduce((acc, m, i) => (m.who === 'saved' && !m.undone && !m.shown ? i : acc), -1);
   const status = muted ? 'Microphone paused. Tap to talk again'
     : { connecting: 'Connecting…', listening: 'Listening… just talk', thinking: 'Thinking…', speaking: 'Speaking… tap to interrupt', closed: ' ' }[state] || ' ';
 
   return (
-    <aside className="voice live" role="dialog" aria-label="Voice planner">
+    <aside className={`voice live${peek ? ' peek' : ''}`} role="dialog" aria-label="Voice planner">
       <header className="voice-head">
         <div>
           <p className="eyebrow">Voice planner</p>
           <p className="voice-ctx">{context || 'Plan by talking'}</p>
         </div>
         <div className="voice-head-btns">
+          {peek && <button type="button" className="link-btn peek-btn" onClick={() => setPeek(false)}>Show chat</button>}
           <button type="button" className="link-btn" onClick={() => setSettings(!settings)} aria-expanded={settings}>Settings</button>
           <button type="button" className="icon-btn" onClick={close} aria-label="Close voice mode">×</button>
         </div>
@@ -152,7 +168,7 @@ export default function LiveVoice({ api, onClose, onFallback }) {
       )}
       <div className="voice-log" aria-live="polite">
         {msgs.map((m, i) => (m.who === 'saved'
-          ? <p key={m.id} className={`vmsg saved${m.undone ? ' undone' : ''}`}><span>{m.undone ? 'Undone: ' : '✓ '}{m.text}</span>{m.undo && !m.undone && i === lastSaved && <button type="button" className="link-btn" onClick={() => { setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, undone: true } : y))); undo(); }}>Undo</button>}</p>
+          ? <p key={m.id} className={`vmsg saved${m.undone ? ' undone' : ''}`}><span>{m.undone ? 'Undone: ' : m.shown ? '→ ' : '✓ '}{m.text}</span>{m.undo && !m.undone && i === lastSaved && <button type="button" className="link-btn" onClick={() => { setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, undone: true } : y))); undo(); }}>Undo</button>}</p>
           : <p key={m.id} className={`vmsg ${m.who}${m.final ? '' : ' interim'}`}>{m.text}</p>))}
         <div ref={endRef} />
       </div>

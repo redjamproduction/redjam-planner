@@ -764,3 +764,16 @@ table.grid td.col-text .in { min-width: 7rem; }
 .live-type { margin-top: .6rem; }
 .live-type .in { width: 100%; }
 .vmsg.saved.undone { text-decoration: line-through; opacity: .6; }
+
+/* Voice mode pointing at something on screen */
+.rj-spot { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; animation: rj-spot 1.6s ease-in-out 3; }
+@keyframes rj-spot { 0%, 100% { box-shadow: 0 0 0 0 rgba(114,64,62,0); } 50% { box-shadow: 0 0 0 8px rgba(114,64,62,.14); } }
+@media (prefers-reduced-motion: reduce) { .rj-spot { animation: none; } }
+.peek-btn { font-weight: 500; }
+@media (max-width: 900px) {
+  .voice.peek { top: auto; max-height: 46vh; border-top: 1px solid var(--line); box-shadow: 0 -12px 30px rgba(46,42,38,.1); }
+  .voice.peek .voice-log, .voice.peek .voice-settings, .voice.peek .live-type, .voice.peek .voice-head .eyebrow { display: none; }
+  .voice.peek .voice-head { padding-top: .6rem; padding-bottom: .4rem; }
+  .app.voice-open:has(.voice.peek) .main { padding-bottom: 46vh; }
+}
+@media print { .rj-spot { outline: none; animation: none; } }

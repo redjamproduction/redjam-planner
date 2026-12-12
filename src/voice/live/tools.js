@@ -3,12 +3,14 @@
 import { BUDGET_SEED, blockId, blockTitle, isBlockHidden, storeOf } from '../../sections.js';
 import { seedChecklist } from '../../components/blocks.jsx';
 import { money } from '../../components/inputs.jsx';
+import { PLACES, SPOTS } from '../guide.js';
 import { bestMatch, parseAmount, parseColors, parseNumber, parseSpokenDate, parseSpokenTime, splitNames, yesNo } from '../parse.js';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const sentence = (s) => { const x = String(s ?? '').trim().replace(/\s+/g, ' '); return x ? x[0].toUpperCase() + x.slice(1) : x; };
 const short = (s, n = 160) => { const x = String(s ?? ''); return x.length > n ? `${x.slice(0, n)}…` : x; };
+const SHORT = { home: 'your overview', board: 'the Planning board', customize: 'Reorder & customize', settings: 'Settings & sharing' };
 const SUPPORTED = ['fields', 'notes', 'checklist', 'list', 'compare', 'palette', 'moodboard', 'budget', 'guests', 'seating'];
 const KIND = { fields: 'details', notes: 'notes', checklist: 'checklist', list: 'list', compare: 'comparison', palette: 'colors', moodboard: 'mood words', budget: 'budget', guests: 'guest list', seating: 'seating' };
 
@@ -33,6 +35,7 @@ export const DECLARATIONS = [
   { name: 'update_budget', description: 'Set the total budget and/or record costs. kind: estimate, actual (final cost), deposit (paid so far) or paid_in_full.', parameters: obj({ section: S('Section id; leave out for the main budget.'), part: PART, total: { type: 'number' }, costs: arr(obj({ item: S('What it is, e.g. "photographer" or "flowers".'), category: S('Budget category, if new.'), amount: { type: 'number' }, kind: { type: 'string', enum: ['estimate', 'actual', 'deposit', 'paid_in_full'] } }, ['item', 'amount', 'kind'])) }) },
   { name: 'update_guests', description: 'Add guests and update guest details (RSVP, meal, dietary needs, invite sent, gift received, thank you sent, side, email, phone, address).', parameters: obj({ section: S('Section id; leave out for the main guest list.'), part: PART, add: arr(S('Full name of a guest.')), updates: arr(obj({ name: S('Guest name as on the list.'), rsvp: { type: 'string', enum: ['Pending', 'Attending', 'Declined'] }, meal: S('Meal choice.'), dietary: S('Dietary needs.'), invited: { type: 'boolean' }, gift: { type: 'boolean' }, thanked: { type: 'boolean' }, side: S('Whose side: a partner\'s first name, or Both.'), email: S('Email.'), phone: S('Phone.'), address: S('Address.') }, ['name'])) }) },
   { name: 'seat_guests', description: 'Seat guests at tables. table is a number, or "head" for the head table.', parameters: obj({ section: S('Section id; leave out for the main seating chart.'), part: PART, seats: arr(obj({ guest: S('Guest name.'), table: S('Table number, or "head".') }, ['guest', 'table'])) }, ['seats']) },
+  { name: 'show_on_screen', description: 'When they ask how to use the planner app, open the right page and point at the button or area on their screen, then explain. place: home, board, customize, settings or a section id. spot: what to point at.', parameters: obj({ place: S('home, board, customize, settings, or a section id. Leave out to stay on the current page.'), spot: { type: 'string', enum: Object.keys(SPOTS), description: 'What to point at on that page.' } }) },
   { name: 'undo_last', description: 'Undo the most recent change.' },
   { name: 'planner_overview', description: 'How far along each section is, in the couple\'s order.' },
   { name: 'end_conversation', description: 'Close voice mode after saying goodbye, when they want to stop.' },
@@ -350,6 +353,27 @@ export function createTools(api, { onChange, onEnd } = {}) {
       return { placed, ...(missing.length ? { notFound: missing } : {}), said: placed.length ? `Seated ${placed.join(', ')}` : '' };
     },
 
+    show_on_screen({ place, spot }) {
+      let where = ''; let label = '';
+      if (place) {
+        const key = String(place).toLowerCase().trim();
+        const all = api.allSections?.() || sections();
+        const alias = { dashboard: 'home', 'planning board': 'board', reorder: 'customize', 'reorder & customize': 'customize', sharing: 'settings' }[key];
+        const page = all.some((x) => x.id === key) ? null : (PLACES[key] ? key : alias);
+        if (page) { api.goPlace?.(page); where = PLACES[page]; label = SHORT[page]; } else {
+          const sec = all.find((x) => x.id === key) || bestMatch(String(place), all, (x) => x.title, 0.5);
+          if (!sec) return { error: `No page called "${place}". Use home, board, customize, settings or a section id.` };
+          api.goSection?.(sec.id);
+          where = sec.title; label = sec.title;
+          if (!sections().some((x) => x.id === sec.id)) where += ' (this section is hidden; the banner at the top has "Show it again")';
+        }
+      }
+      const sp = SPOTS[spot];
+      if (sp) api.spotlight?.(sp);
+      const showing = [where, sp?.about].filter(Boolean).join(': ');
+      return { ok: true, showing: showing || 'the current page', said: label ? `Showing ${label}` : '', note: 'It is on their screen now, gently highlighted. Explain in one or two short steps.' };
+    },
+
     undo_last() {
       const last = undoStack.pop();
       if (!last) return { ok: false, message: 'Nothing to undo.' };
@@ -371,7 +395,7 @@ export function createTools(api, { onChange, onEnd } = {}) {
     try { result = fn ? fn(call.args || {}) : { error: `Unknown tool ${call.name}` }; } catch (e) { console.error(e); result = { error: 'That could not be saved.' }; }
     // One request is one undo, even if it touched two places.
     if (undoStack.length - start > 1) { const group = undoStack.splice(start); undoStack.push({ group, label: group[0].label }); }
-    if (result?.said) onChange?.({ text: result.said, undo: call.name !== 'undo_last' });
+    if (result?.said) onChange?.({ text: result.said, undo: call.name !== 'undo_last' && call.name !== 'show_on_screen', shown: call.name === 'show_on_screen' });
     return result;
   }
   return { run, undo: () => H.undo_last(), canUndo: () => undoStack.length > 0 };
