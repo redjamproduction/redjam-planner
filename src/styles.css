@@ -764,6 +764,7 @@ table.grid td.col-text .in { min-width: 7rem; }
 .live-type { margin-top: .6rem; }
 .live-type .in { width: 100%; }
 .vmsg.saved.undone { text-decoration: line-through; opacity: .6; }
+.event-counts { margin: -.6rem 0 1.1rem; letter-spacing: .02em; }
 
 /* Voice mode pointing at something on screen */
 .rj-spot { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; animation: rj-spot 1.6s ease-in-out 3; }

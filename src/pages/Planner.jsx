@@ -239,7 +239,10 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
                 case 'checklist': return <ChecklistBlock key={key} {...props} />;
                 case 'compare': return <CompareBlock key={key} {...props} />;
                 case 'palette': return <PaletteBlock key={key} {...props} />;
-                case 'guests': return <GuestsBlock key={key} {...props} planner={planner} />;
+                case 'guests': {
+                  const seatK = b.custom ? section.blocks.find((x) => x.custom && x.type === 'seating')?.k : null;
+                  return <GuestsBlock key={key} {...props} planner={planner} tables={b.custom ? (seatK ? data[section.id]?.[seatK] : []) : data.seating?.tables} />;
+                }
                 case 'budget': return <BudgetBlock key={key} {...props} fileName={`${planner.nameA}-${planner.nameB}${b.custom ? `-${b.title}` : ''}`} />;
                 case 'seating': {
                   const own = section.custom || b.custom ? section.blocks.find((x) => x.custom && x.type === 'guests') : null;
