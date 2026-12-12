@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { canListen, canSpeak, currentVoice, isIOS, listenOnce, needsTapToTalk, onVoicesReady, primeSpeech, setVoice, speak, speechTrouble, stopSpeaking } from '../lib/speech.js';
 import { addImage, compressImage, loadImages, MAX_IMAGES } from '../lib/store.js';
 import { createEngine } from './engine.js';
+import { PLACES, SPOTS } from './guide.js';
+import { usePeek } from './peek.js';
 
 const SPEAK_KEY = 'rj-voice-speak';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,6 +30,7 @@ export default function VoiceMode({ api, onClose, intro, onNatural }) {
   tapRef.current = tapMode;
   useEffect(() => onVoicesReady((list) => { setVoices(list); setVoiceName(currentVoice()?.name || ''); }), []);
   const [round, setRound] = useState(0);
+  const [peek, setPeek] = usePeek();
 
   const resolver = useRef(null);
   const abort = useRef(null);
@@ -131,6 +134,11 @@ export default function VoiceMode({ api, onClose, intro, onNatural }) {
       sections: () => apiRef.current.sections(),
       progressOf: (s) => apiRef.current.progressOf(s),
       goSection: (id) => apiRef.current.goSection(id),
+      showHelp: (topic) => {
+        const a = apiRef.current;
+        if (topic.place && PLACES[topic.place]) a.goPlace?.(topic.place); else if (topic.place) a.goSection(topic.place);
+        if (SPOTS[topic.spot]) a.spotlight?.(SPOTS[topic.spot]);
+      },
       focusBlock: (...a) => apiRef.current.focusBlock?.(...a),
       celebrate: () => apiRef.current.celebrate?.(),
       get planner() { return apiRef.current.planner; },
@@ -169,13 +177,14 @@ export default function VoiceMode({ api, onClose, intro, onNatural }) {
 
   const state = listening ? 'listening' : speaking ? 'speaking' : waiting ? 'waiting' : 'idle';
   return (
-    <aside className="voice" role="dialog" aria-label="Voice planner">
+    <aside className={`voice${peek ? ' peek' : ''}`} role="dialog" aria-label="Voice planner">
       <header className="voice-head">
         <div>
           <p className="eyebrow">Voice planner</p>
           <p className="voice-ctx">{context?.section ? `${context.section}${context.part && context.part !== context.section ? ` · ${context.part}` : ''}` : 'Plan by talking'}</p>
         </div>
         <div className="voice-head-btns">
+          {peek && <button type="button" className="link-btn peek-btn" onClick={() => setPeek(false)}>Show chat</button>}
           {canSpeak && <button type="button" className="link-btn" onClick={toggleRead} aria-pressed={readAloud} title="Read questions aloud">{readAloud ? 'Voice on' : 'Voice off'}</button>}
           {canSpeak && <button type="button" className="link-btn" onClick={() => setSettings(!settings)} aria-expanded={settings}>Settings</button>}
           <button type="button" className="icon-btn" onClick={close} aria-label="Close voice mode">×</button>

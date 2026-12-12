@@ -1,6 +1,7 @@
 // Guided voice planning: scripted questions per kind of part, saved into the
 // very same planner data the screens use. No AI and no network beyond the
 // browser's own speech. Written so a smarter "brain" could replace ask/parse later.
+import { findHelp } from './guide.js';
 import { BUDGET_SEED, blockTitle, isBlockHidden, storeOf } from '../sections.js';
 import { seedChecklist } from '../components/blocks.jsx';
 import { money } from '../components/inputs.jsx';
@@ -58,15 +59,16 @@ export function createEngine(io, api) {
     if (!open.length) return 'Every section has something in it. You are in great shape.';
     return `${open.length} of your ${list.length} sections still have things to do. Next up: ${listSay(open.slice(0, 3).map((s) => s.title))}.`;
   };
-  const HELP = 'You can answer in your own words. Say skip to move on, go back, repeat, undo that, what is left, switch to a section by name, or stop.';
+  const HELP = 'You can answer in your own words. Say skip to move on, go back, repeat, undo that, what is left, switch to a section by name, or stop. You can also ask how to do things, like how do I hide a section.';
 
   /** Say a prompt, wait for an answer, handle commands. Returns text, SKIP or BACK. */
   async function ask(prompt, { chips, quiet } = {}) {
     let misses = 0;
     let first = true;
+    let held = false; // after a how-to answer, wait quietly instead of repeating the question
     for (;;) {
-      if (prompt && (first || !quiet)) await io.say(prompt);
-      first = false;
+      if (prompt && !held && (first || !quiet)) await io.say(prompt);
+      first = false; held = false;
       const raw = (await io.hear({ chips })).trim();
       if (!raw) {
         misses++;
@@ -74,6 +76,14 @@ export function createEngine(io, api) {
         continue;
       }
       const c = command(raw);
+      // "How do I hide a section?" Answer it, show it on screen, then carry on.
+      const how = !c && findHelp(raw);
+      if (how) {
+        api.showHelp?.(how);
+        await io.say(`${how.say} Whenever you’re ready, we can carry on.`);
+        held = true;
+        continue;
+      }
       if (!c) return raw;
       if (c.type === 'stop') throw new Stop();
       if (c.type === 'skip') return SKIP;
