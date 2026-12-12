@@ -17,7 +17,8 @@
 const QUIET_MS = 1200; // a pause this long after they speak counts as a natural gap
 const HOLD_MAX = 250; // mic chunks kept while switching (40 ms each, ~10 s)
 const HOLD_RESTING = 25; // while resting, keep only the last second, so their first words survive
-const WAKE_LEVEL = 0.02; // mic level that counts as someone talking
+const WAKE_LEVEL = 0.02;
+const RESUME_WAIT_MS = 2500; // how long a resume may take before starting fresh instead // mic level that counts as someone talking
 const FATAL = /quota|exhaust|resource.?exhausted|\b429\b|rate.?limit|permission|denied|api.?key|app.?check|unauthori[sz]ed|forbidden|\b403\b|billing|\b404\b|not found|unsupported|invalid.?argument/i;
 
 const errText = (e) => String(e?.message || e || '');
@@ -168,15 +169,15 @@ export async function runLink({ first, open, makeAudio, opening, handlers, now =
     const midReply = modelBusy || toolBusy || awaitingReply;
     flushUser(); flushModel(); modelBusy = false; awaitingReply = false;
     if (old) send(() => old.close());
-    let s = null; let delay = 800; let tries = 0; let handleTries = 0; let last = null;
+    let s = null; let delay = 800; let tries = 0; let last = null;
     while (!stopped && !s) {
       const h = fresh ? null : handle;
-      try { s = await open({ handle: h, continuing: true }); } catch (e) {
+      try { s = await (h ? openQuick(h) : open({ handle: null, continuing: true })); } catch (e) {
         last = e;
         if (isFatal(errText(e))) { switching = false; fail(e); return; }
-        // Right after a drop Google can still think the old line is connected: give it a moment.
-        if (h && /already connected/i.test(errText(e)) && handleTries < 3) { handleTries++; await wait(1500 * handleTries); continue; }
-        // A handle can expire (Google keeps it for a while only): start fresh with a recap instead.
+        // Google can refuse a resume (an expired handle, or "already connected" right after its
+        // 10-minute cut-off, which it keeps saying for half a minute or more). Don't wait on it:
+        // start a fresh line with a recap instead, which takes about a second.
         if (h) { handle = null; continue; }
         if (++tries >= 6) { switching = false; fail(last); return; }
         await wait(delay); delay = Math.min(delay * 2, 8000);
@@ -191,6 +192,19 @@ export async function runLink({ first, open, makeAudio, opening, handlers, now =
     if (text) send(() => s.send(text, true));
     else if (!nudge && midReply) send(() => s.send(CARRY_ON, true));
     if (!audio.playing && !resting) onState(text || nudge || midReply ? 'thinking' : 'listening');
+  }
+
+  // A resume normally answers within a second; when Google is going to refuse it, it can take
+  // six. Give it a moment, then move on (and close it if it turns up late).
+  function openQuick(h) {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const timer = setTimeout(() => { done = true; reject(new Error('resume is slow')); }, RESUME_WAIT_MS);
+      open({ handle: h, continuing: true }).then(
+        (x) => { clearTimeout(timer); if (done) send(() => x.close()); else { done = true; resolve(x); } },
+        (e) => { clearTimeout(timer); if (!done) { done = true; reject(e); } },
+      );
+    });
   }
 
   function fail(e) {

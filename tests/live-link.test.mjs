@@ -172,17 +172,33 @@ async function setup({ openImpl } = {}) {
   console.log('ok 11 voice change');
   await t.ctrl.stop();
 }
-// 12. Google still thinks the old line is connected: retry the handle before starting fresh.
+// 12. Google refuses a resume right after a cut-off ("already connected"): go fresh at once.
 {
   clock = 0;
-  const t = await setup({ openImpl: (o, i) => (o.handle && i < 3 ? new Error('Handshake failed. Reason: 1008 BidiGenerateContent session is already connected to an existing client') : null) });
+  const t = await setup({ openImpl: (o) => (o.handle ? new Error('Handshake failed. Reason: 1008 BidiGenerateContent session is already connected to an existing client') : null) });
   t.sessions[0].push({ type: 'sessionResumptionUpdate', resumable: true, newHandle: 'h' }); await tick();
   clock = 60000; t.sessions[0].end('1006'); await tick(50);
-  assert.deepEqual(t.opens.map((o) => o.handle), ['h', 'h', 'h']);
+  assert.deepEqual(t.opens.map((o) => o.handle), ['h', null]);
   assert.equal(t.errors.length, 0);
-  console.log('ok 12 waits for Google to let go of the old line, then resumes');
+  console.log('ok 12 refused resume -> fresh line straight away');
   await t.ctrl.stop();
 }
+
+// 12b. A slow resume is abandoned after a moment; the late line is closed.
+{
+  clock = 0;
+  const t = await setup({ openImpl: (o) => (o.handle ? new Promise((r) => setTimeout(r, 2700)) : null) });
+  t.sessions[0].push({ type: 'sessionResumptionUpdate', resumable: true, newHandle: 'h' }); await tick();
+  clock = 60000; t.sessions[0].end('1006');
+  await tick(2600);
+  assert.deepEqual(t.opens.map((o) => o.handle), ['h', null]);
+  await tick(300);
+  assert.ok(t.log.includes('close 2'), 'late resumed line closed: ' + t.log);
+  assert.equal(t.errors.length, 0);
+  console.log('ok 12b slow resume abandoned');
+  await t.ctrl.stop();
+}
+
 // 13. Placeholder transcripts never reach the screen.
 {
   clock = 0;
