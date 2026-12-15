@@ -7,7 +7,7 @@ const loadVoice = () => import('../voice/VoiceRoot.jsx');
 const VoiceMode = lazy(loadVoice);
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
-import { deletePlanner, usePlanner } from '../lib/store.js';
+import { deletePlanner, inviteLink, unlinkPro, usePlanner } from '../lib/store.js';
 import { SECTIONS, SECTION_PRESETS, CUSTOM_PART_TYPES, blockId, blockTitle, hiddenOf, isBlockHidden, makeCustomPart, newSectionId, sectionsOf, storeOf, visibleSections } from '../sections.js';
 import { Logo } from '../components/Logo.jsx';
 import { planTimeline } from '../lib/timeline.js';
@@ -105,6 +105,8 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
     update('prefs', 'hidden', next);
   };
   const ctxHide = { hidden, setHidden, showAll: () => update('prefs', 'hidden', { sections: {}, blocks: {} }), mine, allSections };
+  // A wedding planner linked to this couple.
+  const isPro = (planner.proUids || []).includes(user.uid);
 
   return (
     <div className={`app ${voice ? 'voice-open' : ''}`}>
@@ -130,6 +132,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
         <div className="side-foot">
           <a href={`#/p/${pid}/customize`} className={sectionId === 'customize' ? 'active' : ''}>Reorder &amp; customize{hiddenCount ? ` (${hiddenCount} hidden)` : ''}</a>
           <a href={`#/p/${pid}/settings`} className={sectionId === 'settings' ? 'active' : ''}>Settings &amp; sharing</a>
+          {isPro && <a href="#/">My couples</a>}
           {isStudio && <a href="#/studio">Studio view</a>}
           <button type="button" className="link-btn" onClick={async () => { await flush(); signOut(auth); }}>Sign out</button>
         </div>
@@ -154,10 +157,11 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
           <button type="button" className="link-btn print-btn" onClick={() => window.print()}>Print</button>
         </header>
 
+        {planner.draft && <DraftBanner planner={planner} pid={pid} />}
         {sectionId === 'home' && <Dashboard planner={planner} pid={pid} t={t} timeline={timeline} />}
         {sectionId === 'board' && <Board planner={planner} pid={pid} update={update} t={t} timeline={timeline} progressOf={(s) => sectionProgress(s, data)} />}
         {sectionId === 'customize' && <Customize pid={pid} t={t} {...ctxHide} />}
-        {sectionId === 'settings' && <Settings planner={planner} pid={pid} updateMeta={updateMeta} user={user} />}
+        {sectionId === 'settings' && <Settings planner={planner} pid={pid} updateMeta={updateMeta} user={user} isPro={isPro} />}
         <TabBar pid={pid} sectionId={sectionId} openMenu={() => setNavOpen(true)} />
         {voice && (
           <Suspense fallback={null}>
@@ -641,10 +645,30 @@ function ProgressHero({ data, done, totalTasks }) {
   );
 }
 
-function Settings({ planner, pid, updateMeta, user }) {
+// Shown while a wedding planner's setup is waiting for the couple to take it over.
+function DraftBanner({ planner, pid }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="draft-banner">
+      <p><strong>Waiting for {planner.nameA} &amp; {planner.nameB} to join.</strong> <span className="muted">Send them their invite link. They’ll own this planner once they join.</span></p>
+      <span className="row-btns">
+        <button type="button" className="btn ghost" onClick={() => { navigator.clipboard?.writeText(inviteLink(planner.joinCode)); setCopied(true); setTimeout(() => setCopied(false), 2500); }}>{copied ? 'Link copied' : 'Copy invite link'}</button>
+        <a className="link-btn" href={`#/p/${pid}/settings`}>Settings</a>
+      </span>
+    </div>
+  );
+}
+
+function Settings({ planner, pid, updateMeta, user, isPro }) {
   const [form, setForm] = useState({ nameA: planner.nameA, nameB: planner.nameB, weddingDate: planner.weddingDate || '', location: planner.location || '' });
   const [saved, setSaved] = useState(false);
-  const link = `${window.location.origin}${window.location.pathname}#/join/${planner.joinCode}`;
+  const [proErr, setProErr] = useState('');
+  const link = inviteLink(planner.joinCode);
+  const pros = (planner.proUids || []).map((uid) => ({ uid, ...(planner.pros?.[uid] || {}) }));
+  const removePro = async (uid) => {
+    setProErr('');
+    try { await unlinkPro(pid, uid); if (uid === user.uid) go('/'); } catch (e) { setProErr(e.message); }
+  };
   const f = (k) => ({ value: form[k], onChange: (e) => { setForm({ ...form, [k]: e.target.value }); setSaved(false); } });
   const backup = () => {
     const blob = new Blob([JSON.stringify({ ...planner, exportedAt: new Date().toISOString() }, null, 2)], { type: 'application/json' });
@@ -662,20 +686,40 @@ function Settings({ planner, pid, updateMeta, user }) {
           <div className="wide"><button className="btn" type="submit">Save</button> {saved && <span className="muted">Saved</span>}</div>
         </form>
       </Block>
-      <Block title="Invite your partner" hint="Share this link or code. Once they create an account, they can see and edit everything with you, in real time.">
+      <Block
+        title={planner.draft ? 'Invite the couple' : 'Invite your partner'}
+        hint={planner.draft
+          ? 'Send this link or code to the couple. The first of them to join becomes the owner of this planner; their partner uses the same link.'
+          : 'Share this link or code. Once they create an account, they can see and edit everything with you, in real time.'}
+      >
         <p className="invite-code">{planner.joinCode}</p>
         <div className="row-btns">
           <button type="button" className="btn ghost" onClick={() => navigator.clipboard?.writeText(link)}>Copy invite link</button>
         </div>
-        <p className="muted small">People with access: {(planner.memberEmails || []).filter(Boolean).join(', ')}</p>
+        {!planner.draft && <p className="muted small">People with access: {(planner.memberEmails || []).filter(Boolean).join(', ')}</p>}
       </Block>
+      {pros.length > 0 && (
+        <Block title={pros.length > 1 ? 'Your wedding planners' : 'Your wedding planner'} hint="They can see and help with everything in this planner. Removing them stops their access straight away.">
+          <ul className="pro-list">
+            {pros.map((p) => (
+              <li key={p.uid}>
+                <span>{p.name || 'Wedding planner'}{p.business ? <span className="muted"> · {p.business}</span> : null}{p.uid === user.uid ? <span className="muted"> (you)</span> : null}</span>
+                {p.uid === user.uid
+                  ? !planner.draft && <ConfirmBtn label="Stop seeing this couple" confirm="Remove yourself from this couple?" yes="Yes, remove me" onConfirm={() => removePro(p.uid)} />
+                  : !isPro && <ConfirmBtn label="Remove" confirm={`Remove ${p.name || 'this planner'}’s access?`} yes="Yes, remove" onConfirm={() => removePro(p.uid)} />}
+              </li>
+            ))}
+          </ul>
+          {proErr && <p className="error">{proErr}</p>}
+        </Block>
+      )}
       <Block title="Your data">
         <div className="row-btns">
           <button type="button" className="btn ghost" onClick={backup}>Download a backup</button>
-          {planner.ownerUid === user.uid && (
+          {(planner.ownerUid === user.uid || (planner.draft && isPro)) && (
             <button
               type="button" className="link-btn danger"
-              onClick={async () => { if (window.prompt('This permanently deletes your planner for both of you. Type DELETE to confirm.') === 'DELETE') { await deletePlanner(pid, planner.joinCode); go('/'); } }}
+              onClick={async () => { if (window.prompt(planner.draft ? 'This permanently deletes this planner you set up. Type DELETE to confirm.' : 'This permanently deletes your planner for both of you. Type DELETE to confirm.') === 'DELETE') { await deletePlanner(pid, planner.joinCode); go('/'); } }}
             >Delete planner</button>
           )}
         </div>

@@ -1,0 +1,167 @@
+// Security rules tests for couples, partners, the studio and wedding planners.
+// Run with: npm run test:rules   (starts the Firestore emulator; needs Java)
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, deleteField, setLogLevel } from 'firebase/firestore';
+setLogLevel('silent');
+
+const env = await initializeTestEnvironment({
+  projectId: 'demo-redjam',
+  firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') },
+});
+
+const as = (uid, extra = {}) => env.authenticatedContext(uid, { email: `${uid}@x.com`, email_verified: true, ...extra }).firestore();
+const studio = () => env.authenticatedContext('studio', { email: 'hello@redjamproduction.com', email_verified: true }).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+
+const couple = (uid, extra = {}) => ({ ownerUid: uid, members: [uid], memberEmails: [`${uid}@x.com`], nameA: 'A', nameB: 'B', weddingDate: '', location: '', joinCode: 'CODE1', data: {}, ...extra });
+
+let passed = 0;
+async function test(name, fn) {
+  await env.clearFirestore();
+  try { await fn(); passed++; console.log(`  ok  ${name}`); } catch (e) { console.error(`  FAIL ${name}\n`, e); process.exitCode = 1; }
+}
+const seed = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
+const seedBasics = () => seed(async (db) => {
+  await setDoc(doc(db, 'planners/p1'), couple('alice'));
+  await setDoc(doc(db, 'invites/CODE1'), { plannerId: 'p1' });
+  await setDoc(doc(db, 'users/pro'), { role: 'planner', name: 'Pat', business: 'Pat Events', email: 'pro@x.com' });
+  await setDoc(doc(db, 'proInvites/PRO1'), { proUid: 'pro', name: 'Pat', business: 'Pat Events' });
+  await setDoc(doc(db, 'users/pro2'), { role: 'planner', name: 'Q', business: '', email: 'pro2@x.com' });
+  await setDoc(doc(db, 'proInvites/PRO2'), { proUid: 'pro2', name: 'Q', business: '' });
+});
+const link = (db, pid, code, proUid) => updateDoc(doc(db, 'planners', pid), { proUids: arrayUnion(proUid), [`pros.${proUid}`]: { name: 'x', business: '' }, lastProCode: code });
+
+console.log('Existing couple behaviour');
+await test('couple creates, reads, edits own planner', async () => {
+  const db = as('alice');
+  await assertSucceeds(setDoc(doc(db, 'planners/p9'), couple('alice')));
+  await assertSucceeds(getDoc(doc(db, 'planners/p9')));
+  await assertSucceeds(updateDoc(doc(db, 'planners/p9'), { 'data.guests.list': [1] }));
+  await assertSucceeds(getDocs(query(collection(db, 'planners'), where('members', 'array-contains', 'alice'))));
+});
+await test('stranger cannot read or edit a couple', async () => {
+  await seedBasics();
+  await assertFails(getDoc(doc(as('mallory'), 'planners/p1')));
+  await assertFails(updateDoc(doc(as('mallory'), 'planners/p1'), { nameA: 'x' }));
+  await assertFails(getDoc(doc(anon(), 'planners/p1')));
+});
+await test('partner joins with invite code, then edits', async () => {
+  await seedBasics();
+  const db = as('bob');
+  await assertSucceeds(updateDoc(doc(db, 'planners/p1'), { members: arrayUnion('bob'), memberEmails: arrayUnion('bob@x.com'), lastJoinCode: 'CODE1' }));
+  await assertSucceeds(updateDoc(doc(db, 'planners/p1'), { nameB: 'Bob' }));
+});
+await test('studio reads and lists everyone', async () => {
+  await seedBasics();
+  await assertSucceeds(getDoc(doc(studio(), 'planners/p1')));
+  await assertSucceeds(getDocs(collection(studio(), 'planners')));
+});
+await test('couple cannot create a planner pre-linked to a planner', async () => {
+  await assertFails(setDoc(doc(as('alice'), 'planners/p9'), couple('alice', { proUids: ['pro'] })));
+});
+
+console.log('Wedding planners');
+await test('planner profile: own only, role cannot change, couples cannot fake one', async () => {
+  await assertSucceeds(setDoc(doc(as('newpro'), 'users/newpro'), { role: 'planner', name: 'N', business: '', email: '' }));
+  await assertFails(setDoc(doc(as('x'), 'users/y'), { role: 'planner', name: 'N' }));
+  await assertFails(setDoc(doc(as('x'), 'users/x'), { role: 'admin' }));
+  await assertFails(updateDoc(doc(as('newpro'), 'users/newpro'), { role: 'couple' }));
+  await assertFails(getDoc(doc(as('x'), 'users/newpro')));
+});
+await test('unlinked planner sees nothing', async () => {
+  await seedBasics();
+  await assertFails(getDoc(doc(as('pro'), 'planners/p1')));
+  await assertFails(getDocs(collection(as('pro'), 'planners')));
+});
+await test('couple accepts invite: planner can read, list, edit, see photos', async () => {
+  await seedBasics();
+  await seed((db) => setDoc(doc(db, 'planners/p1/images/i1'), { src: 'x', createdAt: 1 }));
+  await assertSucceeds(link(as('alice'), 'p1', 'PRO1', 'pro'));
+  const db = as('pro');
+  await assertSucceeds(getDoc(doc(db, 'planners/p1')));
+  const s = await assertSucceeds(getDocs(query(collection(db, 'planners'), where('proUids', 'array-contains', 'pro'))));
+  assert.equal(s.size, 1);
+  await assertSucceeds(updateDoc(doc(db, 'planners/p1'), { 'data.budget.total': 100 }));
+  await assertSucceeds(getDoc(doc(db, 'planners/p1/images/i1')));
+});
+await test('linked planner cannot touch access or ownership', async () => {
+  await seedBasics();
+  await link(as('alice'), 'p1', 'PRO1', 'pro');
+  const db = as('pro');
+  await assertFails(updateDoc(doc(db, 'planners/p1'), { members: arrayUnion('pro') }));
+  await assertFails(updateDoc(doc(db, 'planners/p1'), { ownerUid: 'pro' }));
+  await assertFails(updateDoc(doc(db, 'planners/p1'), { proUids: arrayUnion('pal') }));
+  await assertFails(deleteDoc(doc(db, 'planners/p1')));
+});
+await test('couple cannot add a planner without that planner\'s invite', async () => {
+  await seedBasics();
+  await assertFails(updateDoc(doc(as('alice'), 'planners/p1'), { proUids: arrayUnion('pro') }));
+  await assertFails(link(as('alice'), 'p1', 'PRO2', 'pro'));
+});
+await test('stranger cannot link themselves to a couple', async () => {
+  await seedBasics();
+  await assertFails(link(as('pro'), 'p1', 'PRO1', 'pro'));
+});
+await test('couple removes a planner: access stops', async () => {
+  await seedBasics();
+  await link(as('alice'), 'p1', 'PRO1', 'pro');
+  await assertSucceeds(updateDoc(doc(as('alice'), 'planners/p1'), { proUids: arrayRemove('pro'), 'pros.pro': deleteField() }));
+  await assertFails(getDoc(doc(as('pro'), 'planners/p1')));
+});
+await test('planner can remove themselves but not another planner', async () => {
+  await seedBasics();
+  await link(as('alice'), 'p1', 'PRO1', 'pro');
+  await link(as('alice'), 'p1', 'PRO2', 'pro2');
+  await assertFails(updateDoc(doc(as('pro'), 'planners/p1'), { proUids: arrayRemove('pro2') }));
+  await assertSucceeds(updateDoc(doc(as('pro'), 'planners/p1'), { proUids: arrayRemove('pro'), 'pros.pro': deleteField() }));
+});
+await test('at most 3 planners per couple', async () => {
+  await seedBasics();
+  await seed(async (db) => { for (const u of ['p3', 'p4']) await setDoc(doc(db, `proInvites/${u}`), { proUid: u }); });
+  await link(as('alice'), 'p1', 'PRO1', 'pro');
+  await link(as('alice'), 'p1', 'PRO2', 'pro2');
+  await assertSucceeds(link(as('alice'), 'p1', 'p3', 'p3'));
+  await assertFails(link(as('alice'), 'p1', 'p4', 'p4'));
+});
+await test('only planner accounts create planner invite links, for themselves', async () => {
+  await seedBasics();
+  await assertSucceeds(setDoc(doc(as('pro'), 'proInvites/NEW1'), { proUid: 'pro', name: 'Pat', business: '' }));
+  await assertFails(setDoc(doc(as('alice'), 'proInvites/NEW2'), { proUid: 'alice', name: 'A', business: '' }));
+  await assertFails(setDoc(doc(as('pro'), 'proInvites/NEW3'), { proUid: 'pro2', name: 'Q', business: '' }));
+});
+
+console.log('Planner sets up a couple');
+const draft = (uid) => ({ ownerUid: '', members: [], memberEmails: [], draft: true, proUids: [uid], pros: { [uid]: { name: 'Pat' } }, nameA: 'C', nameB: 'D', joinCode: 'DRAFT1', data: {} });
+await test('planner creates a draft and its invite; couple accounts cannot', async () => {
+  await seedBasics();
+  await assertSucceeds(setDoc(doc(as('pro'), 'planners/d1'), draft('pro')));
+  await assertSucceeds(setDoc(doc(as('pro'), 'invites/DRAFT1'), { plannerId: 'd1', draft: true }));
+  await assertSucceeds(updateDoc(doc(as('pro'), 'planners/d1'), { 'data.budget.total': 5 }));
+  await assertFails(setDoc(doc(as('alice'), 'planners/d2'), draft('alice')));
+});
+await test('couple claims draft, partner joins, planner keeps access but no ownership', async () => {
+  await seedBasics();
+  await seed(async (db) => { await setDoc(doc(db, 'planners/d1'), draft('pro')); await setDoc(doc(db, 'invites/DRAFT1'), { plannerId: 'd1', draft: true }); });
+  await assertFails(updateDoc(doc(as('carol'), 'planners/d1'), { members: ['carol'], memberEmails: ['c'], ownerUid: 'carol', draft: false, lastJoinCode: 'CODE1' }));
+  await assertSucceeds(updateDoc(doc(as('carol'), 'planners/d1'), { members: ['carol'], memberEmails: ['c'], ownerUid: 'carol', draft: false, lastJoinCode: 'DRAFT1' }));
+  // Second claim attempt fails; the partner joins normally.
+  await assertFails(updateDoc(doc(as('dave'), 'planners/d1'), { members: ['dave'], memberEmails: ['d'], ownerUid: 'dave', draft: false, lastJoinCode: 'DRAFT1' }));
+  await assertSucceeds(updateDoc(doc(as('dave'), 'planners/d1'), { members: arrayUnion('dave'), memberEmails: arrayUnion('d'), lastJoinCode: 'DRAFT1' }));
+  await assertSucceeds(getDoc(doc(as('pro'), 'planners/d1')));
+  await assertFails(deleteDoc(doc(as('pro'), 'planners/d1')));
+  await assertSucceeds(updateDoc(doc(as('carol'), 'planners/d1'), { proUids: arrayRemove('pro') }));
+  await assertFails(getDoc(doc(as('pro'), 'planners/d1')));
+});
+await test('partner-style join cannot sneak into an unclaimed draft', async () => {
+  await seed(async (db) => { await setDoc(doc(db, 'planners/d1'), draft('pro')); await setDoc(doc(db, 'invites/DRAFT1'), { plannerId: 'd1' }); });
+  await assertFails(updateDoc(doc(as('eve'), 'planners/d1'), { members: arrayUnion('eve'), memberEmails: arrayUnion('e'), lastJoinCode: 'DRAFT1' }));
+});
+await test('planner can delete an unclaimed draft', async () => {
+  await seed((db) => setDoc(doc(db, 'planners/d1'), draft('pro')));
+  await assertSucceeds(deleteDoc(doc(as('pro'), 'planners/d1')));
+});
+
+await env.cleanup();
+console.log(`${passed} rules tests passed`);

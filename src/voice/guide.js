@@ -81,6 +81,8 @@ export const TOPICS = [
     say: 'The ring on your overview shows how much of your planner is done, and the dot beside each section fills in as you go. Finishing sections and milestones brings a little celebration.' },
   { id: 'sound', spot: 'sound', words: /\b(sound|chime|noise|mute the (sound|chime))\b/,
     say: 'Tap Sound on at the top of the page to turn the celebration chimes off, and tap it again to turn them back on.' },
+  { id: 'weddingplanner', place: 'settings', words: /\b(wedding planner|coordinator|planner'?s? access|remove (my|our|the) planner|share with (my|our) planner)\b/,
+    say: 'If your wedding planner uses this app, they send you a link, and you tap Share to let them see and help with your planner. To take their access away, go to Settings and sharing and tap Remove next to their name.' },
   { id: 'invite', place: 'settings', spot: 'invite', words: /\b(invite|share|partner|fianc[eé]+|husband|wife|join|code|together|access)\b/,
     say: 'In Settings and sharing, tap Copy invite link and send it to your partner, or give them the code. Once they make an account, you both see and edit everything together, live.' },
   { id: 'date', place: 'settings', spot: 'wedding-details', words: /\b(date|names?|location|venue name|where it is)\b.*\b(change|set|edit|update|fix)\b|\b(change|set|edit|update|fix)\b.*\b(date|names?|location)\b/,
@@ -111,6 +113,7 @@ export function findHelp(raw) {
 export function guideText(sectionIds = []) {
   return `How the planner app works (use these exact button names when you explain):
 - Saving is automatic. The note at the top says "All changes saved"; offline changes save on reconnect. A partner sees changes live.
+- Wedding planners: a couple's own wedding planner can be linked to their planner (the couple taps "Share" on the planner's invite link, or the planner set it up for them). A linked planner sees and can edit everything. The couple removes them in "Settings & sharing" under "Your wedding planner" with "Remove".
 - Getting around: sections are in the menu on the left (on a phone, tap "All" in the bottom bar; the bottom bar also has Home, Board, Checklist and Guests). Each section has parts; tap a part's title to open or close it. "Open all" and "Close all" are under the section title.
 - Overview page (home): countdown, a progress ring with milestones, "Coming up" dates and payments, "Next on your list", and a card for every section. The dot beside each section in the menu fills in as it's done. Finishing sections or milestones brings petals and a chime; "Sound on" at the top turns the chime off.
 - Hiding: "Hide section" at the top right of a section, or "Hide" on an open part. Nothing is ever deleted. Bring things back on "Reorder & customize" (switch it on, or "Show everything again"); hidden parts are also listed at the bottom of their section under "Hidden here" with a "Show" button.

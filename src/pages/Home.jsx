@@ -1,28 +1,50 @@
 import { useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
-import { createPlanner, joinPlanner, listMyPlanners } from '../lib/store.js';
+import { createPlanner, joinPlanner, linkPro, listMyPlanners, readProInvite, MAX_PROS } from '../lib/store.js';
 import { Logo } from '../components/Logo.jsx';
 import { go } from '../lib/route.js';
 
-export default function Home({ user, joinCode, isStudio }) {
+export default function Home({ user, joinCode, proCode, isStudio }) {
   const [planners, setPlanners] = useState(null);
   const [mode, setMode] = useState(joinCode ? 'join' : 'create');
   const [form, setForm] = useState({ nameA: user.displayName?.split(' ')[0] || sessionStorage.getItem('firstName') || '', nameB: '', weddingDate: '', location: '' });
   const [code, setCode] = useState(joinCode || '');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  // A wedding planner's invite (#/pro/CODE): the couple can share a planner with them.
+  const [proInvite, setProInvite] = useState(null);
+  const [proMsg, setProMsg] = useState('');
+
+  useEffect(() => {
+    if (!proCode) return;
+    readProInvite(proCode).then((inv) => {
+      if (inv && inv.proUid !== user.uid) setProInvite(inv);
+      else { sessionStorage.removeItem('proCode'); if (!inv) setProMsg('That planner invite link was not found. Ask your planner to send it again.'); }
+    }).catch(() => setProMsg('Could not open that planner invite. Try the link again.'));
+  }, [proCode, user.uid]);
 
   useEffect(() => {
     listMyPlanners(user.uid).then((list) => {
       setPlanners(list);
-      if (list.length === 1 && !joinCode && !isStudio) go(`/p/${list[0].id}`, true);
+      if (list.length === 1 && !joinCode && !proCode && !isStudio) go(`/p/${list[0].id}`, true);
     }).catch((e) => { setErr(e.message); setPlanners([]); });
-  }, [user.uid, joinCode, isStudio]);
+  }, [user.uid, joinCode, proCode, isStudio]);
+
+  const proName = proInvite ? (proInvite.business ? `${proInvite.name} (${proInvite.business})` : proInvite.name || 'your wedding planner') : '';
+  const doneWithInvite = () => { sessionStorage.removeItem('proCode'); setProInvite(null); };
+  const share = async (p) => {
+    setBusy(true); setErr('');
+    try { await linkPro(p.id, proInvite); doneWithInvite(); go(`/p/${p.id}/settings`); } catch (x) { setErr(`Could not share: ${x.message}`); setBusy(false); }
+  };
 
   const create = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
-    try { go(`/p/${await createPlanner(form)}`); } catch (x) { setErr(x.message); setBusy(false); }
+    try {
+      const pid = await createPlanner(form);
+      if (proInvite) { await linkPro(pid, proInvite).catch(() => {}); doneWithInvite(); }
+      go(`/p/${pid}`);
+    } catch (x) { setErr(x.message); setBusy(false); }
   };
   const join = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
@@ -40,8 +62,28 @@ export default function Home({ user, joinCode, isStudio }) {
         </div>
       </header>
       <main className="home-main">
+        {proMsg && <p className="note">{proMsg}</p>}
         {planners === null ? <p className="muted center">Loading…</p> : (
           <>
+            {proInvite && (
+              <section className="block pro-invite">
+                <p className="eyebrow">An invitation</p>
+                <h2>Share your planner with {proName}?</h2>
+                <p className="muted">They’ll be able to see and help with everything in your planner. Nobody else can. You can remove them any time in Settings &amp; sharing.</p>
+                {planners.length > 0 ? (
+                  <div className="row-btns">
+                    {planners.map((p) => {
+                      const linked = (p.proUids || []).includes(proInvite.proUid);
+                      const full = (p.proUids || []).length >= MAX_PROS;
+                      return linked ? <span key={p.id} className="muted">{p.nameA} &amp; {p.nameB}: already shared</span>
+                        : full ? <span key={p.id} className="muted">{p.nameA} &amp; {p.nameB}: already has {MAX_PROS} planners</span>
+                          : <button key={p.id} type="button" className="btn" disabled={busy} onClick={() => share(p)}>Share {planners.length > 1 ? `${p.nameA} & ${p.nameB}` : 'my planner'}</button>;
+                    })}
+                    <button type="button" className="link-btn" onClick={doneWithInvite}>No thanks</button>
+                  </div>
+                ) : <p>Start your planner below and it will be shared with them.</p>}
+              </section>
+            )}
             {planners.length > 0 && (
               <section className="block">
                 <h2>Your planners</h2>

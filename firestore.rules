@@ -3,6 +3,13 @@ rules_version = '2';
 // REDJAM couples planner — security rules.
 // Each couple has ONE planner document (planners/{id}) holding every section,
 // so opening the app costs 1 read and each save costs 1 write.
+//
+// Wedding planners ("pros" in the code, so they are not confused with the
+// planner documents themselves) can see and edit only the couples linked to
+// them: their uid is in that couple's proUids list. A planner gets on that list
+// only when (a) the couple accepts the planner's invite link, or (b) the
+// planner set the couple's planner up as a draft and the couple claimed it.
+// Couples can remove a planner at any time.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -18,38 +25,109 @@ service cloud.firestore {
         ];
     }
 
+    // A wedding planner account (users/{uid}.role == 'planner').
+    function isPlannerAccount() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'planner';
+    }
+
+    // Profiles exist only for wedding planners. Couples need none.
+    match /users/{uid} {
+      allow get: if (signedIn() && request.auth.uid == uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role == 'planner'
+        && request.resource.data.keys().hasOnly(['role', 'name', 'business', 'email', 'inviteCode', 'createdAt']);
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.keys().hasOnly(['role', 'name', 'business', 'email', 'inviteCode', 'createdAt']);
+      allow delete: if false;
+    }
+
     match /planners/{pid} {
       function isMember() { return signedIn() && request.auth.uid in resource.data.members; }
+      function isPro() { return signedIn() && request.auth.uid in resource.data.get('proUids', []); }
+      function oldPros() { return resource.data.get('proUids', []); }
+      function newPros() { return request.resource.data.get('proUids', []); }
+      function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
 
-      allow get: if isMember() || isAdmin();
-      // Couples list only their own planners (query: members array-contains uid).
-      allow list: if isAdmin() || (signedIn() && request.auth.uid in resource.data.members);
+      allow get: if isMember() || isPro() || isAdmin();
+      // Couples list their own planners (members array-contains uid);
+      // wedding planners list their couples (proUids array-contains uid).
+      allow list: if isAdmin()
+        || (signedIn() && request.auth.uid in resource.data.members)
+        || (signedIn() && request.auth.uid in resource.data.proUids);
 
-      allow create: if signedIn()
-        && request.resource.data.members == [request.auth.uid]
-        && request.resource.data.ownerUid == request.auth.uid;
+      allow create: if signedIn() && (
+        // A couple starts their own planner (unchanged).
+        (request.resource.data.members == [request.auth.uid]
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.get('proUids', []).size() == 0
+          && request.resource.data.get('draft', false) == false)
+        ||
+        // A wedding planner sets one up for a couple, to be claimed later.
+        (isPlannerAccount()
+          && request.resource.data.members.size() == 0
+          && request.resource.data.memberEmails.size() == 0
+          && request.resource.data.ownerUid == ''
+          && request.resource.data.draft == true
+          && request.resource.data.proUids == [request.auth.uid])
+      );
 
       allow update: if
         // Members and the studio can edit everything except ownership.
+        // They can remove linked planners but not add them (that needs an invite).
         ((isMember() || isAdmin())
           && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.get('draft', false) == resource.data.get('draft', false)
           && request.resource.data.members.size() <= 4
-          && request.resource.data.members.size() >= 1)
+          && (request.resource.data.members.size() >= 1 || resource.data.members.size() == 0)
+          && oldPros().hasAll(newPros()))
+        ||
+        // A linked wedding planner can edit the couple's plans, but not who has
+        // access. They can take themselves off the list.
+        (isPro()
+          && !changed().hasAny(['members', 'memberEmails', 'ownerUid', 'draft', 'joinCode', 'lastJoinCode', 'lastProCode'])
+          && (newPros() == oldPros() || newPros() == oldPros().removeAll([request.auth.uid])))
         ||
         // A partner joining with an invite code may only add themselves.
         (signedIn()
           && !(request.auth.uid in resource.data.members)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberEmails', 'lastJoinCode'])
+          && resource.data.members.size() >= 1
+          && changed().hasOnly(['members', 'memberEmails', 'lastJoinCode'])
           && request.resource.data.members == resource.data.members.concat([request.auth.uid])
           && resource.data.members.size() < 4
-          && get(/databases/$(database)/documents/invites/$(request.resource.data.lastJoinCode)).data.plannerId == pid);
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.lastJoinCode)).data.plannerId == pid)
+        ||
+        // The couple claims a planner their wedding planner set up for them:
+        // the first person in with the invite code becomes its owner.
+        (signedIn()
+          && resource.data.get('draft', false) == true
+          && resource.data.members.size() == 0
+          && changed().hasOnly(['members', 'memberEmails', 'lastJoinCode', 'ownerUid', 'draft'])
+          && request.resource.data.members == [request.auth.uid]
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.draft == false
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.lastJoinCode)).data.plannerId == pid)
+        ||
+        // A couple accepts a wedding planner's invite: adds exactly that planner (max 3).
+        (isMember()
+          && changed().hasOnly(['proUids', 'pros', 'lastProCode'])
+          && newPros() == oldPros().concat([get(/databases/$(database)/documents/proInvites/$(request.resource.data.lastProCode)).data.proUid])
+          && !(get(/databases/$(database)/documents/proInvites/$(request.resource.data.lastProCode)).data.proUid in oldPros())
+          && newPros().size() <= 3);
 
-      allow delete: if isAdmin() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid)
+        || (resource.data.get('draft', false) == true && isPro());
 
       // Inspiration images: small compressed JPEGs, one document each.
       match /images/{iid} {
         function parentMember() {
-          return isAdmin() || (signedIn() && request.auth.uid in get(/databases/$(database)/documents/planners/$(pid)).data.members);
+          return isAdmin() || (signedIn() && (
+            request.auth.uid in get(/databases/$(database)/documents/planners/$(pid)).data.members
+            || request.auth.uid in get(/databases/$(database)/documents/planners/$(pid)).data.get('proUids', [])));
         }
         allow read, delete: if parentMember();
         allow create: if parentMember()
@@ -61,14 +139,29 @@ service cloud.firestore {
       }
     }
 
-    // Invite codes let a partner join a planner. Readable by code only (no listing).
+    // Invite codes let a partner join a planner (or a couple claim one their
+    // wedding planner set up). Readable by code only (no listing).
     match /invites/{code} {
+      function canShare(p) {
+        return request.auth.uid in p.members || request.auth.uid in p.get('proUids', []);
+      }
       allow get: if signedIn();
       allow list: if false;
       allow create: if signedIn()
-        && request.auth.uid in get(/databases/$(database)/documents/planners/$(request.resource.data.plannerId)).data.members;
+        && canShare(get(/databases/$(database)/documents/planners/$(request.resource.data.plannerId)).data);
       allow delete: if signedIn()
-        && request.auth.uid in get(/databases/$(database)/documents/planners/$(resource.data.plannerId)).data.members;
+        && canShare(get(/databases/$(database)/documents/planners/$(resource.data.plannerId)).data);
+    }
+
+    // A wedding planner's invite link for couples. Readable by code only.
+    match /proInvites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if isPlannerAccount()
+        && request.resource.data.proUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['proUid', 'name', 'business', 'createdAt']);
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.proUid == request.auth.uid;
     }
   }
 }

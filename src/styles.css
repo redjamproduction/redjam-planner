@@ -780,3 +780,16 @@ table.grid td.col-text .in { min-width: 7rem; }
   .app.voice-open:has(.voice.peek) .main { padding-bottom: 46vh; }
 }
 @media print { .rj-spot { outline: none; animation: none; } }
+
+/* Wedding planner ("My couples") */
+.pro-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-bottom: 1.5rem; }
+.pro-actions h2 { margin-top: 0; }
+.pro-link { word-break: break-all; margin-top: .6rem; }
+.role-seg { display: flex; flex-wrap: nowrap; width: 100%; margin: .4rem 0 1.4rem; }
+.role-seg button { flex: 1; padding: .6rem .4rem; letter-spacing: .12em; }
+.draft-banner { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; justify-content: space-between; border: 1px solid var(--line); background: var(--bg); padding: .8rem 1rem; margin: 0 0 1rem; }
+.draft-banner p { margin: 0; }
+.pro-invite { border-color: var(--accent); }
+.pro-list { list-style: none; padding: 0; margin: 0 0 .6rem; }
+.pro-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 760px) { .pro-actions { grid-template-columns: 1fr; gap: 1.2rem; } }
