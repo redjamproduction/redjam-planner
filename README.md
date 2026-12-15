@@ -22,6 +22,7 @@ Everything runs on the free **Spark** plan: no Cloud Functions, no Cloud Storage
 - Dashboard with countdown, progress, upcoming dates and payments. Print any section. Backup download.
 - **Studio view** (`#/studio`) for Rezia & Jamal: every couple, wedding date, progress, guest count,
   and a shortcut to their shot list.
+- **Wedding planners**: planners sign up with "I'm a wedding planner" and get a **My couples** page (like the Studio view, but only their own couples). They can send couples their invite link (`#/pro/CODE`; the couple taps Share) or set up a planner for a couple, who take it over with its invite link and become its owner. A linked planner sees and edits everything in that couple's planner, but cannot change who has access. Couples see and remove their planners in Settings & sharing. Up to 3 planners per couple.
 
 ## How it stays free
 | Spark limit | How the app uses it |
@@ -63,5 +64,5 @@ VITE_USE_EMULATORS=true npm run dev    # terminal 2 → http://localhost:5173
 ## Where things live
 - `src/sections.js`: all planner content (sections, fields, checklists, questions). Edit text here.
 - `src/lib/store.js`: loading, batched saving, invites, photo compression.
-- `firestore.rules`: who can read and write what.
+- `firestore.rules`: who can read and write what. Test with `npm run test:rules` (Firestore emulator, needs Java).
 - `src/styles.css`: brand styling (Cormorant Garamond + Jost, #F5F2ED / #1A1918 / #72403E).

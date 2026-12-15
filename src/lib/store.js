@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   doc, onSnapshot, updateDoc, setDoc, getDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs,
-  arrayUnion, addDoc, orderBy,
+  arrayUnion, arrayRemove, addDoc, orderBy, deleteField,
 } from 'firebase/firestore';
 import { auth, db } from './firebase.js';
 
@@ -125,14 +125,25 @@ export async function createPlanner({ nameA, nameB, weddingDate, location }) {
   return ref.id;
 }
 
+const cleanCode = (raw) => String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
 export async function joinPlanner(rawCode) {
-  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const code = cleanCode(rawCode);
   const inv = await getDoc(doc(db, 'invites', code));
   if (!inv.exists()) throw new Error('That code was not found. Check it and try again.');
   const pid = inv.data().plannerId;
   const u = auth.currentUser;
+  const ref = doc(db, 'planners', pid);
   try {
-    await updateDoc(doc(db, 'planners', pid), { members: arrayUnion(u.uid), memberEmails: arrayUnion(u.email || ''), lastJoinCode: code });
+    if (inv.data().draft) {
+      // Set up by a wedding planner: the first of the couple in claims it and
+      // becomes its owner. If it was already claimed, join as the partner below.
+      try {
+        await updateDoc(ref, { members: [u.uid], memberEmails: [u.email || ''], ownerUid: u.uid, draft: false, lastJoinCode: code });
+        return pid;
+      } catch { /* already claimed */ }
+    }
+    await updateDoc(ref, { members: arrayUnion(u.uid), memberEmails: arrayUnion(u.email || ''), lastJoinCode: code });
   } catch (e) {
     // Already a member is fine.
     const mine = await getDoc(doc(db, 'planners', pid)).catch(() => null);
@@ -140,6 +151,78 @@ export async function joinPlanner(rawCode) {
   }
   return pid;
 }
+
+// ── Wedding planners ("pros") ─────────────────────────────────
+// A planner account has a users/{uid} profile with role 'planner'. Couples
+// have no profile. A couple links a planner by adding them to proUids.
+export const MAX_PROS = 3;
+
+export async function loadProfile(uid) {
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    return snap.exists() ? snap.data() : null;
+  } catch { return null; }
+}
+
+export async function createPlannerProfile({ name, business }) {
+  const u = auth.currentUser;
+  const profile = { role: 'planner', name: (name || u.displayName || '').trim(), business: (business || '').trim(), email: u.email || '', createdAt: serverTimestamp() };
+  await setDoc(doc(db, 'users', u.uid), profile);
+  return profile;
+}
+
+// The planner's own reusable invite link for couples.
+export async function ensureProInvite(profile) {
+  if (profile.inviteCode) return profile.inviteCode;
+  const u = auth.currentUser;
+  const code = newCode();
+  await setDoc(doc(db, 'proInvites', code), { proUid: u.uid, name: profile.name || '', business: profile.business || '', createdAt: serverTimestamp() });
+  await updateDoc(doc(db, 'users', u.uid), { inviteCode: code });
+  return code;
+}
+
+export async function readProInvite(rawCode) {
+  const snap = await getDoc(doc(db, 'proInvites', cleanCode(rawCode)));
+  return snap.exists() ? { code: snap.id, ...snap.data() } : null;
+}
+
+export async function listMyCouples(uid) {
+  const snap = await getDocs(query(collection(db, 'planners'), where('proUids', 'array-contains', uid)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.weddingDate || '9999').localeCompare(b.weddingDate || '9999'));
+}
+
+// A couple shares their planner with a wedding planner who invited them.
+export async function linkPro(pid, invite) {
+  await updateDoc(doc(db, 'planners', pid), {
+    proUids: arrayUnion(invite.proUid),
+    [`pros.${invite.proUid}`]: { name: invite.name || '', business: invite.business || '' },
+    lastProCode: invite.code,
+  });
+}
+
+// A couple removes a planner, or a planner removes themselves.
+export async function unlinkPro(pid, proUid) {
+  await updateDoc(doc(db, 'planners', pid), { proUids: arrayRemove(proUid), [`pros.${proUid}`]: deleteField() });
+}
+
+// A wedding planner sets up a planner for a couple, who claim it with the invite link.
+export async function createDraftPlanner({ nameA, nameB, weddingDate, location }, profile) {
+  const u = auth.currentUser;
+  const ref = doc(collection(db, 'planners'));
+  const code = newCode();
+  await setDoc(ref, {
+    ownerUid: '', members: [], memberEmails: [], draft: true,
+    proUids: [u.uid], pros: { [u.uid]: { name: profile?.name || '', business: profile?.business || '' } },
+    nameA, nameB, weddingDate: weddingDate || '', location: location || '',
+    dateSetAt: weddingDate ? new Date().toISOString().slice(0, 10) : '',
+    joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {},
+  });
+  await setDoc(doc(db, 'invites', code), { plannerId: ref.id, draft: true });
+  return ref.id;
+}
+
+export const inviteLink = (code, kind = 'join') => `${window.location.origin}${window.location.pathname}#/${kind}/${code}`;
 
 export async function deletePlanner(pid, code) {
   if (code) await deleteDoc(doc(db, 'invites', code)).catch(() => {});

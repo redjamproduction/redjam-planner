@@ -15,13 +15,25 @@ const MESSAGES = {
   'auth/too-many-requests': 'Too many attempts. Please wait a minute and try again.',
 };
 
-export default function AuthPage() {
-  const [mode, setMode] = useState('signin');
+export default function AuthPage({ invited = '' }) {
+  const [mode, setMode] = useState(invited ? 'signup' : 'signin');
+  const [role, setRole] = useState('couple');
+  const [business, setBusiness] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Remembered across the sign-up (and the Google window) so the app can
+  // set up a planner account once signed in. Invited couples are always couples.
+  const rememberRole = () => {
+    if (mode === 'signup' && role === 'planner' && !invited) {
+      sessionStorage.setItem('signupRole', 'planner');
+      if (business) sessionStorage.setItem('business', business.trim());
+    } else sessionStorage.removeItem('signupRole');
+  };
+  const isPro = mode === 'signup' && role === 'planner' && !invited;
 
   const run = async (fn) => {
     setBusy(true); setMsg('');
@@ -36,6 +48,7 @@ export default function AuthPage() {
     } else if (mode === 'signup') {
       run(async () => {
         if (name) sessionStorage.setItem('firstName', name.trim());
+        rememberRole();
         const cred = await createUserWithEmailAndPassword(auth, email, password);
         if (name) await updateProfile(cred.user, { displayName: name });
         sendEmailVerification(cred.user).catch(() => {});
@@ -50,16 +63,29 @@ export default function AuthPage() {
       <div className="auth-photo" aria-hidden="true" />
       <div className="auth-panel">
         <Logo />
-        <p className="eyebrow">Your wedding planner</p>
-        <h1>{mode === 'signup' ? 'Begin your planner' : mode === 'reset' ? 'Reset your password' : 'Welcome back'}</h1>
+        <p className="eyebrow">{isPro ? 'For wedding planners' : 'Your wedding planner'}</p>
+        <h1>{mode === 'signup' ? (isPro ? 'Create your planner account' : 'Begin your planner') : mode === 'reset' ? 'Reset your password' : 'Welcome back'}</h1>
         <p className="lede">
-          {mode === 'signup'
-            ? 'A private place for the two of you to plan everything, from first ideas to the last dance.'
-            : 'Feel everything. We’ll help you keep track of the rest.'}
+          {invited === 'pro' && mode !== 'reset'
+            ? 'Your wedding planner invited you. Create an account (or sign in), and you can share your planner with them.'
+            : isPro
+              ? 'See and help with the planners of the couples you work with. Each couple chooses to share theirs with you.'
+              : mode === 'signup'
+                ? 'A private place for the two of you to plan everything, from first ideas to the last dance.'
+                : 'Feel everything. We’ll help you keep track of the rest.'}
         </p>
+        {mode === 'signup' && !invited && (
+          <div className="seg role-seg">
+            <button type="button" className={role === 'couple' ? 'on' : ''} onClick={() => setRole('couple')}>We’re getting married</button>
+            <button type="button" className={role === 'planner' ? 'on' : ''} onClick={() => setRole('planner')}>I’m a wedding planner</button>
+          </div>
+        )}
         <form onSubmit={submit} className="auth-form">
           {mode === 'signup' && (
             <label className="fld"><span className="lbl">Your first name</span><input className="in" value={name} onChange={(e) => setName(e.target.value)} autoComplete="given-name" /></label>
+          )}
+          {isPro && (
+            <label className="fld"><span className="lbl">Business name (optional)</span><input className="in" value={business} onChange={(e) => setBusiness(e.target.value)} autoComplete="organization" /></label>
           )}
           <label className="fld"><span className="lbl">Email</span><input className="in" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
           {mode !== 'reset' && (
@@ -72,7 +98,7 @@ export default function AuthPage() {
         {mode !== 'reset' && (
           <>
             <div className="or"><span>or</span></div>
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => run(() => signInWithPopup(auth, new GoogleAuthProvider()))}>Continue with Google</button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => { rememberRole(); if (isPro && name) sessionStorage.setItem('firstName', name.trim()); run(() => signInWithPopup(auth, new GoogleAuthProvider())); }}>Continue with Google</button>
           </>
         )}
         {msg && <p className="note">{msg}</p>}

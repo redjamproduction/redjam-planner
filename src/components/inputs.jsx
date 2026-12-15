@@ -127,11 +127,11 @@ export function Block({ title, children, actions, hint, id, summary, fixed, sub 
 }
 
 // Two-step delete without a browser dialog: first tap asks, second confirms.
-export function ConfirmBtn({ label = 'Delete', confirm = 'Sure?', onConfirm, className = 'link-btn' }) {
+export function ConfirmBtn({ label = 'Delete', confirm = 'Sure?', yes = 'Yes, delete', onConfirm, className = 'link-btn' }) {
   const [ask, setAsk] = useState(false);
   useEffect(() => { if (!ask) return undefined; const id = setTimeout(() => setAsk(false), 4000); return () => clearTimeout(id); }, [ask]);
   return ask
-    ? <span className="confirm"><span className="muted small">{confirm}</span> <button type="button" className={`${className} danger`} onClick={() => { setAsk(false); onConfirm(); }}>Yes, delete</button> <button type="button" className={className} onClick={() => setAsk(false)}>Keep</button></span>
+    ? <span className="confirm"><span className="muted small">{confirm}</span> <button type="button" className={`${className} danger`} onClick={() => { setAsk(false); onConfirm(); }}>{yes}</button> <button type="button" className={className} onClick={() => setAsk(false)}>Keep</button></span>
     : <button type="button" className={className} onClick={() => setAsk(true)}>{label}</button>;
 }
 
