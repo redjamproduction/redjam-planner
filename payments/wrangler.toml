@@ -1,0 +1,27 @@
+# The planner's payment service: a free Cloudflare Worker, so Firebase can
+# stay on the free Spark plan. Deploy from this folder: npx wrangler deploy
+name = "redjam-planner-payments"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "redjam-planner"
+# The public web API key from src/firebase-config.js (not secret; used to check who is signed in).
+FIREBASE_API_KEY = "AIzaSyBJx0Ug_gCa34AQkPy77O31AZ_O7UDHZmI"
+APP_URL = "https://redjam-planner.web.app"
+# Stripe price IDs (not secret). Couple = $79 one-off, planner = $249 yearly.
+# LIVE Stripe prices (sandbox ones: couple price_1UnZz76bwcdM619LJcFfJQB1, planner price_1UnZzY6bwcdM619L80tjlW05).
+STRIPE_PRICE_COUPLE = "price_1UnaOVQCWULsy5JpMMDv8cdJ"
+STRIPE_PRICE_PLANNER = "price_1UnaOwQCWULsy5JptW7kW46K"
+# The payment service's own Firebase sign-in (its uid is in firestore.rules, isPaymentsBot()).
+BOT_EMAIL = "payments-service@redjam-planner.firebaseapp.com"
+
+# Mood-board photos. Create once with: npx wrangler r2 bucket create redjam-planner-photos
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "redjam-planner-photos"
+
+# Secrets (set once with: npx wrangler secret put NAME)
+#   STRIPE_SECRET_KEY      Stripe → Developers → API keys → Secret key
+#   STRIPE_WEBHOOK_SECRET  Stripe → Developers → Webhooks → your endpoint → Signing secret
+#   BOT_PASSWORD           the payment service account's password (random; made once, never shown)

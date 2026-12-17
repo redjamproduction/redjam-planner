@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, deleteField, setLogLevel } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, deleteField, setLogLevel, writeBatch, increment, Timestamp } from 'firebase/firestore';
 setLogLevel('silent');
 
 const env = await initializeTestEnvironment({
@@ -23,7 +23,12 @@ async function test(name, fn) {
   try { await fn(); passed++; console.log(`  ok  ${name}`); } catch (e) { console.error(`  FAIL ${name}\n`, e); process.exitCode = 1; }
 }
 const seed = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
+// Access records (paid, invited or existing users).
+const grant = (uid, plan = 'couple', extra = {}) => seed((db) => setDoc(doc(db, `access/${uid}`), { active: true, plan, source: 'existing', ...extra }));
 const seedBasics = () => seed(async (db) => {
+  await setDoc(doc(db, 'access/alice'), { active: true, plan: 'couple', source: 'existing' });
+  await setDoc(doc(db, 'access/pro'), { active: true, plan: 'planner', source: 'existing' });
+  await setDoc(doc(db, 'access/pro2'), { active: true, plan: 'planner', source: 'existing' });
   await setDoc(doc(db, 'planners/p1'), couple('alice'));
   await setDoc(doc(db, 'invites/CODE1'), { plannerId: 'p1' });
   await setDoc(doc(db, 'users/pro'), { role: 'planner', name: 'Pat', business: 'Pat Events', email: 'pro@x.com' });
@@ -35,6 +40,7 @@ const link = (db, pid, code, proUid) => updateDoc(doc(db, 'planners', pid), { pr
 
 console.log('Existing couple behaviour');
 await test('couple creates, reads, edits own planner', async () => {
+  await grant('alice');
   const db = as('alice');
   await assertSucceeds(setDoc(doc(db, 'planners/p9'), couple('alice')));
   await assertSucceeds(getDoc(doc(db, 'planners/p9')));
@@ -59,11 +65,13 @@ await test('studio reads and lists everyone', async () => {
   await assertSucceeds(getDocs(collection(studio(), 'planners')));
 });
 await test('couple cannot create a planner pre-linked to a planner', async () => {
+  await grant('alice');
   await assertFails(setDoc(doc(as('alice'), 'planners/p9'), couple('alice', { proUids: ['pro'] })));
 });
 
 console.log('Wedding planners');
 await test('planner profile: own only, role cannot change, couples cannot fake one', async () => {
+  await grant('newpro', 'planner'); await grant('x', 'planner');
   await assertSucceeds(setDoc(doc(as('newpro'), 'users/newpro'), { role: 'planner', name: 'N', business: '', email: '' }));
   await assertFails(setDoc(doc(as('x'), 'users/y'), { role: 'planner', name: 'N' }));
   await assertFails(setDoc(doc(as('x'), 'users/x'), { role: 'admin' }));
@@ -161,6 +169,121 @@ await test('partner-style join cannot sneak into an unclaimed draft', async () =
 await test('planner can delete an unclaimed draft', async () => {
   await seed((db) => setDoc(doc(db, 'planners/d1'), draft('pro')));
   await assertSucceeds(deleteDoc(doc(as('pro'), 'planners/d1')));
+});
+
+console.log('Access: paid, invited and existing users');
+const ownPlanner = (db, id = 'p9', uid = 'zoe') => setDoc(doc(db, `planners/${id}`), couple(uid));
+const accessLink = (extra = {}) => seed((db) => setDoc(doc(db, 'accessInvites/FREE1'), { plan: 'couple', label: 'Clients', maxUses: 2, uses: 0, active: true, expiresAt: null, ...extra }));
+const redeem = (uid, code = 'FREE1', plan = 'couple', over = {}) => {
+  const db = as(uid);
+  const b = writeBatch(db);
+  b.set(doc(db, `access/${uid}`), { active: true, plan, source: 'invite', code, label: 'Clients', email: `${uid}@x.com`, ...over });
+  b.update(doc(db, `accessInvites/${code}`), { uses: increment(1) });
+  b.set(doc(db, `accessInvites/${code}/redeemed/${uid}`), { email: `${uid}@x.com` });
+  return b.commit();
+};
+await test('no access: cannot start a planner, a planner account, or a draft', async () => {
+  await assertFails(ownPlanner(as('zoe')));
+  await assertFails(setDoc(doc(as('zoe'), 'users/zoe'), { role: 'planner', name: 'Z', business: '', email: '' }));
+  await grant('zoe', 'couple');
+  await assertFails(setDoc(doc(as('zoe'), 'users/zoe'), { role: 'planner', name: 'Z', business: '', email: '' }));
+  await assertSucceeds(ownPlanner(as('zoe')));
+});
+await test('access switched off: cannot start a new planner, but existing planner still opens and saves', async () => {
+  await seedBasics();
+  await grant('alice', 'couple', { active: false });
+  await assertFails(ownPlanner(as('alice'), 'p9', 'alice'));
+  await assertSucceeds(getDoc(doc(as('alice'), 'planners/p1')));
+  await assertSucceeds(updateDoc(doc(as('alice'), 'planners/p1'), { 'data.budget.total': 1 }));
+});
+await test('no access needed: partner joins, couple claims a draft, couple accepts a planner invite', async () => {
+  await seedBasics();
+  await seed(async (db) => { await setDoc(doc(db, 'planners/d1'), draft('pro')); await setDoc(doc(db, 'invites/DRAFT1'), { plannerId: 'd1', draft: true }); });
+  await assertSucceeds(updateDoc(doc(as('bob'), 'planners/p1'), { members: arrayUnion('bob'), memberEmails: arrayUnion('bob@x.com'), lastJoinCode: 'CODE1' }));
+  await assertSucceeds(updateDoc(doc(as('carol'), 'planners/d1'), { members: ['carol'], memberEmails: ['c'], ownerUid: 'carol', draft: false, lastJoinCode: 'DRAFT1' }));
+  await seed((db) => setDoc(doc(db, 'planners/p5'), couple('nopay')));
+  await assertSucceeds(link(as('nopay'), 'p5', 'PRO1', 'pro'));
+});
+await test('people cannot give themselves access', async () => {
+  await assertFails(setDoc(doc(as('zoe'), 'access/zoe'), { active: true, plan: 'couple' }));
+  await assertFails(setDoc(doc(as('zoe'), 'access/zoe'), { active: true, plan: 'couple', source: 'invite', code: 'NOPE' }));
+  await grant('zoe', 'couple', { active: false });
+  await assertFails(updateDoc(doc(as('zoe'), 'access/zoe'), { active: true }));
+  await assertFails(getDoc(doc(as('zoe'), 'access/alice')));
+  await assertFails(getDocs(collection(as('zoe'), 'access')));
+});
+await test('free-access link: works, counts uses, stops when used up', async () => {
+  await accessLink();
+  await assertSucceeds(redeem('u1'));
+  await assertSucceeds(ownPlanner(as('u1'), 'p9', 'u1'));
+  await assertSucceeds(redeem('u2'));
+  await assertFails(redeem('u3'));
+  const inv = await getDoc(doc(studio(), 'accessInvites/FREE1'));
+  assert.equal(inv.data().uses, 2);
+  await assertSucceeds(getDocs(collection(studio(), 'accessInvites/FREE1/redeemed')));
+});
+await test('free-access link: not when switched off or expired, and plan must match', async () => {
+  await accessLink({ active: false });
+  await assertFails(redeem('u1'));
+  await accessLink({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+  await assertFails(redeem('u1'));
+  await accessLink();
+  await assertFails(redeem('u1', 'FREE1', 'planner'));
+  await assertFails(redeem('u1', 'FREE1', 'couple', { active: true, source: 'purchase' }));
+});
+await test('free-access link: cannot skip the count or reuse it', async () => {
+  await accessLink();
+  const db = as('u1');
+  await assertFails(setDoc(doc(db, 'access/u1'), { active: true, plan: 'couple', source: 'invite', code: 'FREE1' }));
+  await assertSucceeds(redeem('u1'));
+  await assertFails(redeem('u1'));
+  await assertFails(updateDoc(doc(db, 'accessInvites/FREE1'), { uses: 0 }));
+  await assertFails(updateDoc(doc(db, 'accessInvites/FREE1'), { maxUses: 99 }));
+  await assertFails(getDocs(collection(db, 'accessInvites')));
+});
+await test('planner link gives a planner account; couple can move up to a planner plan', async () => {
+  await accessLink({ plan: 'planner', maxUses: 5 });
+  await grant('cp', 'couple');
+  await assertSucceeds(redeem('cp', 'FREE1', 'planner'));
+  await assertSucceeds(setDoc(doc(as('cp'), 'users/cp'), { role: 'planner', name: 'C', business: '', email: '' }));
+  await assertSucceeds(setDoc(doc(as('cp'), 'planners/d9'), draft('cp')));
+  await assertSucceeds(setDoc(doc(as('cp'), 'proInvites/CPX'), { proUid: 'cp', name: 'C', business: '' }));
+});
+await test('planner whose plan ended cannot set up new couples or invite links', async () => {
+  await seedBasics();
+  await grant('pro', 'planner', { active: false });
+  await assertFails(setDoc(doc(as('pro'), 'planners/d1'), draft('pro')));
+  await assertFails(setDoc(doc(as('pro'), 'proInvites/NEW1'), { proUid: 'pro', name: 'Pat', business: '' }));
+});
+await test('studio manages links and access; purchases are written only by the payment service', async () => {
+  const db = studio();
+  await assertSucceeds(setDoc(doc(db, 'accessInvites/S1'), { plan: 'couple', label: 'T', maxUses: 1, uses: 0, active: true, expiresAt: null }));
+  await assertSucceeds(getDocs(collection(db, 'accessInvites')));
+  await assertSucceeds(setDoc(doc(db, 'access/zoe'), { active: true, plan: 'couple', source: 'studio' }));
+  await assertSucceeds(updateDoc(doc(db, 'access/zoe'), { active: false }));
+  await assertSucceeds(getDocs(collection(db, 'access')));
+  await assertSucceeds(getDocs(collection(db, 'purchases')));
+  await assertFails(setDoc(doc(db, 'purchases/x'), { a: 1 }));
+  await assertFails(setDoc(doc(as('zoe'), 'purchases/y'), { a: 1 }));
+  await assertFails(getDocs(collection(as('zoe'), 'purchases')));
+  await assertSucceeds(ownPlanner(db, 'p8', 'studio'));
+});
+const BOT = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').match(/request\.auth\.uid == '([^']+)'/)[1];
+await test('payment service account: writes access and purchases, nothing else', async () => {
+  await seedBasics();
+  const db = as(BOT);
+  await assertSucceeds(setDoc(doc(db, 'access/zoe'), { active: true, plan: 'couple', source: 'purchase' }));
+  await assertSucceeds(updateDoc(doc(db, 'access/zoe'), { active: false }));
+  await assertSucceeds(getDocs(query(collection(db, 'access'), where('paymentIntent', '==', 'pi_1'))));
+  await assertSucceeds(setDoc(doc(db, 'purchases/cs_1'), { uid: 'zoe' }));
+  await assertFails(getDoc(doc(db, 'planners/p1')));
+  await assertFails(updateDoc(doc(db, 'planners/p1'), { nameA: 'x' }));
+  await assertFails(setDoc(doc(db, 'accessInvites/X'), { plan: 'couple', uses: 0, maxUses: 9, active: true }));
+  await assertFails(setDoc(doc(db, 'planners/p9'), couple(BOT)));
+});
+await test('anyone can read a link by its code (to show what it gives)', async () => {
+  await accessLink();
+  await assertSucceeds(getDoc(doc(anon(), 'accessInvites/FREE1')));
 });
 
 await env.cleanup();

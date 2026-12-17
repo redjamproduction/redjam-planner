@@ -32,11 +32,32 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'planner';
     }
 
+    // ── Access (paid, invited, or an existing user) ─────────────────
+    // access/{uid} says whether someone may START something new: their own
+    // planner (any plan) or a wedding-planner account ('planner' plan).
+    // It is written by the payment function (Stripe), by the studio, or by the
+    // person themselves only while redeeming a valid free-access link.
+    // Opening, editing, joining a partner and claiming a planner set up by a
+    // wedding planner never need it, so nobody already planning is locked out.
+    function accessDoc() { return /databases/$(database)/documents/access/$(request.auth.uid); }
+    function hasAccess() {
+      return isAdmin() || (signedIn() && exists(accessDoc()) && get(accessDoc()).data.active == true);
+    }
+    // The payment service (payments/, a Cloudflare Worker) signs in as its own
+    // Firebase account to record purchases and switch access on or off.
+    function isPaymentsBot() {
+      return signedIn() && request.auth.uid == 'ZlOQcq86BhMqQeEqS1sObMDzhSo2';
+    }
+    function hasPlannerAccess() {
+      return isAdmin() || (hasAccess() && get(accessDoc()).data.plan == 'planner');
+    }
+
     // Profiles exist only for wedding planners. Couples need none.
     match /users/{uid} {
       allow get: if (signedIn() && request.auth.uid == uid) || isAdmin();
       allow list: if isAdmin();
       allow create: if signedIn() && request.auth.uid == uid
+        && hasPlannerAccess()
         && request.resource.data.role == 'planner'
         && request.resource.data.keys().hasOnly(['role', 'name', 'business', 'email', 'inviteCode', 'createdAt']);
       allow update: if signedIn() && request.auth.uid == uid
@@ -61,13 +82,14 @@ service cloud.firestore {
 
       allow create: if signedIn() && (
         // A couple starts their own planner (unchanged).
-        (request.resource.data.members == [request.auth.uid]
+        (hasAccess()
+          && request.resource.data.members == [request.auth.uid]
           && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.get('proUids', []).size() == 0
           && request.resource.data.get('draft', false) == false)
         ||
         // A wedding planner sets one up for a couple, to be claimed later.
-        (isPlannerAccount()
+        (isPlannerAccount() && hasPlannerAccess()
           && request.resource.data.members.size() == 0
           && request.resource.data.memberEmails.size() == 0
           && request.resource.data.ownerUid == ''
@@ -157,11 +179,74 @@ service cloud.firestore {
     match /proInvites/{code} {
       allow get: if signedIn();
       allow list: if false;
-      allow create: if isPlannerAccount()
+      allow create: if isPlannerAccount() && hasPlannerAccess()
         && request.resource.data.proUid == request.auth.uid
         && request.resource.data.keys().hasOnly(['proUid', 'name', 'business', 'createdAt']);
       allow update: if false;
       allow delete: if signedIn() && resource.data.proUid == request.auth.uid;
+    }
+
+    // Who may start new planners. See hasAccess() above.
+    match /access/{uid} {
+      function inviteRef(code) { return /databases/$(database)/documents/accessInvites/$(code); }
+      function usedRef(code) { return /databases/$(database)/documents/accessInvites/$(code)/redeemed/$(uid); }
+      // A free-access link can be used: switched on, not used up, not expired.
+      function inviteOpen(code) {
+        let inv = get(inviteRef(code)).data;
+        return inv.active == true && inv.uses < inv.maxUses
+          && (inv.get('expiresAt', null) == null || inv.expiresAt > request.time);
+      }
+      // Redeeming a link: the access record matches the link, and the link's
+      // use count goes up by one with this person's name on it, all at once.
+      function redeeming() {
+        let d = request.resource.data;
+        return signedIn() && request.auth.uid == uid
+          && d.keys().hasOnly(['active', 'plan', 'source', 'code', 'label', 'at', 'email'])
+          && d.active == true && d.source == 'invite'
+          && d.code is string && exists(inviteRef(d.code)) && inviteOpen(d.code)
+          && d.plan == get(inviteRef(d.code)).data.plan
+          && getAfter(inviteRef(d.code)).data.uses == get(inviteRef(d.code)).data.uses + 1
+          && existsAfter(usedRef(d.code));
+      }
+      allow get: if (signedIn() && request.auth.uid == uid) || isAdmin() || isPaymentsBot();
+      allow list: if isAdmin() || isPaymentsBot();
+      allow create: if isAdmin() || isPaymentsBot() || redeeming();
+      // Someone whose access ended, or a couple moving up to a planner plan,
+      // can use a new link. Nobody can switch their own access back on otherwise.
+      allow update: if isAdmin() || isPaymentsBot()
+        || (redeeming() && (resource.data.active != true
+              || (resource.data.plan != 'planner' && request.resource.data.plan == 'planner')));
+      allow delete: if isAdmin();
+    }
+
+    // Free-access links the studio makes (#/access/CODE). Anyone with the code
+    // can read it (to show what it gives); only the studio can list or change
+    // them, except the +1 use count while redeeming.
+    match /accessInvites/{code} {
+      allow get: if true;
+      allow list, create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (signedIn()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uses'])
+          && request.resource.data.uses == resource.data.uses + 1
+          && !exists(/databases/$(database)/documents/accessInvites/$(code)/redeemed/$(request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/accessInvites/$(code)/redeemed/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/access/$(request.auth.uid)).data.code == code);
+
+      // Who used the link (shown in the studio).
+      match /redeemed/{uid} {
+        allow read: if isAdmin();
+        allow create: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['email', 'name', 'at'])
+          && getAfter(/databases/$(database)/documents/access/$(uid)).data.code == code;
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // Payments the payment service recorded (for the studio).
+    match /purchases/{id} {
+      allow read: if isAdmin() || isPaymentsBot();
+      allow write: if isPaymentsBot();
     }
   }
 }
