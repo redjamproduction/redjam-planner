@@ -3,8 +3,9 @@
 A private planning app for couples who book REDJAM. Built from the "Client Wedding Planner"
 Canva template (all 19 sections) and styled after reziaandjamal.com.
 
-**Stack:** React + Vite, Firebase Authentication, Cloud Firestore, Firebase Hosting.
-Everything runs on the free **Spark** plan: no Cloud Functions, no Cloud Storage.
+**Stack:** React + Vite, Firebase Authentication, Cloud Firestore, Firebase Hosting, and three small
+Cloud Functions for payments (Stripe). Functions need the pay-as-you-go **Blaze** plan; at this size it
+stays inside the free allowances, so set a budget alert and expect $0.
 
 ## What couples get
 - Sign in with email/password or Google; invite a partner with a code or link; live sync between both of them.
@@ -35,6 +36,40 @@ Everything runs on the free **Spark** plan: no Cloud Functions, no Cloud Storage
 
 Firestore's offline cache means the planner opens instantly and keeps working without signal; changes sync when back online.
 Cloud Storage now needs the paid Blaze plan, so photos are stored as small Firestore documents instead.
+
+## Paid access, free-access links and the sales page
+- Signed-out visitors see the **sales page** (`src/pages/Sales.jsx`; words and prices in `src/sales-config.js`).
+- Starting a planner, or a wedding-planner account, needs an **access record** (`access/{uid}`):
+  bought through Stripe, given by a **free-access link** (`#/access/CODE`), or given to **existing users**.
+  Opening, editing, joining a partner, claiming a planner a wedding planner set up, and accepting a
+  planner's invite never need it. The rules enforce this (`npm run test:rules`).
+- **Studio → Access & links** (`#/studio/access`): make links (couple or wedding planner, number of uses,
+  expiry, switch off), see who has access and why, payments, and "Existing users keep access".
+- Functions (`functions/index.js`): `createCheckout` (opens Stripe Checkout for the signed-in person),
+  `stripeWebhook` (Stripe confirms payment, refunds and cancelled plans), `grandfather` (studio only).
+  A one-time Stripe price gives lasting access; a recurring price works as a subscription automatically.
+
+### Stripe + Blaze setup (one time)
+1. Firebase console → ⚙ → Usage and billing → **Modify plan → Blaze**. Then **Budgets & alerts** → a $5 budget.
+2. In Stripe (test mode first): **Product catalog → Add product** twice: "Planner for couples" (one-off price)
+   and "Planner for wedding planners" (one-off or yearly). Copy each **price ID** (`price_…`).
+3. Copy `functions/.env.example` to `functions/.env` and paste the two price IDs.
+4. Stripe → Developers → API keys: copy the **secret key**. On the Mac, in the project folder:
+   `npx firebase-tools functions:secrets:set STRIPE_SECRET_KEY` and paste it.
+5. `npm --prefix functions install && npx firebase-tools deploy --only functions`. Note the
+   `stripeWebhook` URL it prints.
+6. Stripe → Developers → Webhooks → **Add endpoint** with that URL and these events:
+   `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`,
+   `customer.subscription.updated`, `customer.subscription.deleted`. Copy its **signing secret** (`whsec_…`) and run
+   `npx firebase-tools functions:secrets:set STRIPE_WEBHOOK_SECRET`, then deploy functions again.
+7. Stripe → Settings → Emails: turn on receipts. Test with card `4242 4242 4242 4242`.
+8. Going live later: repeat 2, 4 and 6 with live-mode keys and prices.
+
+### Rollout order (so nobody is locked out)
+1. Deploy functions (above).
+2. Deploy hosting to the **preview** channel; in its Studio → Access & links press **Give them access**.
+3. Deploy hosting **and** rules live (`npm run deploy`), then press **Give them access** once more,
+   with the time set to just after the deploy, to catch anyone who signed up in between.
 
 ## Setup (one time)
 1. In the [Firebase console](https://console.firebase.google.com): open your project (Spark plan is fine).

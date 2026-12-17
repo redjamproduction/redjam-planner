@@ -4,8 +4,12 @@ import { auth } from '../lib/firebase.js';
 import { createPlanner, joinPlanner, linkPro, listMyPlanners, readProInvite, MAX_PROS } from '../lib/store.js';
 import { Logo } from '../components/Logo.jsx';
 import { go } from '../lib/route.js';
+import { isActive } from '../lib/access.js';
+import { BuyBox } from '../components/BuyBox.jsx';
 
-export default function Home({ user, joinCode, proCode, isStudio }) {
+export default function Home({ user, joinCode, proCode, isStudio, access, note }) {
+  // Starting a new planner needs access (paid, free link, or an existing user). Joining never does.
+  const canCreate = isStudio || isActive(access);
   const [planners, setPlanners] = useState(null);
   const [mode, setMode] = useState(joinCode ? 'join' : 'create');
   const [form, setForm] = useState({ nameA: user.displayName?.split(' ')[0] || sessionStorage.getItem('firstName') || '', nameB: '', weddingDate: '', location: '' });
@@ -62,6 +66,7 @@ export default function Home({ user, joinCode, proCode, isStudio }) {
         </div>
       </header>
       <main className="home-main">
+        {note && <p className="note">{note}</p>}
         {proMsg && <p className="note">{proMsg}</p>}
         {planners === null ? <p className="muted center">Loading…</p> : (
           <>
@@ -96,12 +101,14 @@ export default function Home({ user, joinCode, proCode, isStudio }) {
             )}
             <section className="block onboard">
               <p className="eyebrow">{planners.length ? 'Another wedding?' : 'Welcome'}</p>
-              <h2>{mode === 'join' ? 'Join your partner’s planner' : 'Let’s start your planner'}</h2>
+              <h2>{mode === 'join' ? 'Join your partner’s planner' : canCreate ? 'Let’s start your planner' : 'Choose your plan'}</h2>
               <div className="seg">
                 <button type="button" className={mode === 'create' ? 'on' : ''} onClick={() => setMode('create')}>Start a new planner</button>
                 <button type="button" className={mode === 'join' ? 'on' : ''} onClick={() => setMode('join')}>I have an invite code</button>
               </div>
-              {mode === 'create' ? (
+              {mode === 'create' && !canCreate ? (
+                <BuyBox intro="Starting a planner is part of a plan. Joining your partner’s planner is always free: choose “I have an invite code”." />
+              ) : mode === 'create' ? (
                 <form onSubmit={create} className="form-grid">
                   <label className="fld"><span className="lbl">Your first name</span><input className="in" required {...f('nameA')} /></label>
                   <label className="fld"><span className="lbl">Your partner’s first name</span><input className="in" required {...f('nameB')} /></label>

@@ -5,10 +5,14 @@ import { createDraftPlanner, ensureProInvite, inviteLink, listMyCouples } from '
 import { Logo } from '../components/Logo.jsx';
 import { CoupleTable } from '../components/CoupleTable.jsx';
 import { go } from '../lib/route.js';
+import { isPlannerPlan } from '../lib/access.js';
+import { BuyBox } from '../components/BuyBox.jsx';
 
 // "My couples" for a wedding planner: only the couples who shared their
 // planner with them, or whose planner they set up. 1 read per couple.
-export default function Pro({ user, profile, setProfile, isStudio }) {
+export default function Pro({ user, profile, setProfile, isStudio, access, note }) {
+  // Inviting and setting up new couples needs an active planner plan. Couples already linked stay.
+  const canGrow = isStudio || isPlannerPlan(access);
   const [list, setList] = useState(null);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
@@ -56,7 +60,14 @@ export default function Pro({ user, profile, setProfile, isStudio }) {
           <h1>My couples</h1>
         </div>
 
-        <section className="block pro-actions">
+        {note && <p className="note">{note}</p>}
+        {!canGrow && (
+          <section className="block">
+            <h2>Your planner plan isn’t active</h2>
+            <BuyBox plans={['planner']} intro="You can still open the couples below. To invite or set up new couples, choose a plan or use a free-access link." />
+          </section>
+        )}
+        {canGrow && <section className="block pro-actions">
           <div>
             <h2>Invite a couple</h2>
             <p className="muted">Send couples your link. When they open it, they can share their planner with you. They can remove you whenever they like.</p>
@@ -76,7 +87,7 @@ export default function Pro({ user, profile, setProfile, isStudio }) {
               </form>
             )}
           </div>
-        </section>
+        </section>}
 
         <div className="toolbar">
           <input className="in" type="search" placeholder="Search couples" value={q} onChange={(e) => setQ(e.target.value)} />

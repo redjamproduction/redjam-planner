@@ -10,7 +10,9 @@
     "emulators": "firebase emulators:start --only auth,firestore",
     "deploy": "vite build && firebase deploy --only hosting,firestore",
     "test": "node tests/live-link.test.mjs",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-redjam \"node tests/rules.test.mjs\""
+    "test:rules": "firebase emulators:exec --only firestore --project demo-redjam \"node tests/rules.test.mjs\"",
+    "deploy:functions": "firebase deploy --only functions",
+    "test:functions": "node functions/test.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.4",

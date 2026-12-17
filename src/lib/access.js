@@ -1,0 +1,99 @@
+// Access: who may start a new planner (or a wedding-planner account).
+// access/{uid} = { active, plan: 'couple' | 'planner', source: 'purchase' | 'invite' | 'existing' | 'studio', ... }
+// Written by the Stripe payment function, by the studio, or by the person
+// while redeeming a free-access link (#/access/CODE). See firestore.rules.
+import {
+  collection, doc, getDoc, getDocs, increment, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch,
+} from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, functions } from './firebase.js';
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => CODE_CHARS[n % CODE_CHARS.length]).join('');
+export const cleanCode = (raw) => String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+// Live: undefined while loading, null when none, otherwise the record.
+export function watchAccess(uid, cb) {
+  return onSnapshot(doc(db, 'access', uid), (s) => cb(s.exists() ? s.data() : null), () => cb(null));
+}
+export const isActive = (a) => !!a?.active;
+export const isPlannerPlan = (a) => !!a?.active && a.plan === 'planner';
+
+// ── Free-access links ─────────────────────────────────────────
+export const accessLink = (code) => `${window.location.origin}${window.location.pathname}#/access/${code}`;
+
+export async function readAccessInvite(rawCode) {
+  const code = cleanCode(rawCode);
+  if (!code) return null;
+  const s = await getDoc(doc(db, 'accessInvites', code));
+  return s.exists() ? { code, ...s.data() } : null;
+}
+
+// Why a link can't be used right now, or '' if it can.
+export function inviteProblem(inv) {
+  if (!inv) return 'That access link was not found. Check it, or ask whoever sent it for a new one.';
+  if (!inv.active) return 'That access link has been switched off. Ask whoever sent it for a new one.';
+  if ((inv.uses || 0) >= (inv.maxUses || 0)) return 'That access link has already been used. Ask whoever sent it for a new one.';
+  if (inv.expiresAt && inv.expiresAt.toMillis() < Date.now()) return 'That access link has expired. Ask whoever sent it for a new one.';
+  return '';
+}
+
+// Use a link: record access, count the use, and note who used it, in one go.
+export async function redeemAccessInvite(rawCode) {
+  const inv = await readAccessInvite(rawCode);
+  const problem = inviteProblem(inv);
+  if (problem) throw new Error(problem);
+  const u = auth.currentUser;
+  const b = writeBatch(db);
+  b.set(doc(db, 'access', u.uid), { active: true, plan: inv.plan, source: 'invite', code: inv.code, label: inv.label || '', email: u.email || '', at: serverTimestamp() });
+  b.update(doc(db, 'accessInvites', inv.code), { uses: increment(1) });
+  b.set(doc(db, 'accessInvites', inv.code, 'redeemed', u.uid), { email: u.email || '', name: u.displayName || '', at: serverTimestamp() });
+  await b.commit();
+  return inv;
+}
+
+// ── Buying ────────────────────────────────────────────────────
+// Opens Stripe's checkout page. Comes back to #/welcome when paid.
+export async function startCheckout(plan) {
+  try {
+    const { data } = await httpsCallable(functions, 'createCheckout')({ plan });
+    if (data?.url) window.location.assign(data.url);
+    return data;
+  } catch (e) {
+    throw new Error(e?.code === 'functions/failed-precondition' ? e.message : 'Checkout could not open just now. Please try again in a minute.');
+  }
+}
+
+// ── Studio ────────────────────────────────────────────────────
+export async function listAccessInvites() {
+  const s = await getDocs(query(collection(db, 'accessInvites'), orderBy('createdAt', 'desc')));
+  return s.docs.map((d) => ({ code: d.id, ...d.data() }));
+}
+export async function createAccessInvite({ plan, label, maxUses, days }) {
+  const code = newCode();
+  const expiresAt = Number(days) > 0 ? Timestamp.fromMillis(Date.now() + Number(days) * 86400000) : null;
+  await setDoc(doc(db, 'accessInvites', code), {
+    plan: plan === 'planner' ? 'planner' : 'couple', label: (label || '').trim(), maxUses: Math.max(1, Number(maxUses) || 1),
+    uses: 0, active: true, expiresAt, createdAt: serverTimestamp(),
+  });
+  return code;
+}
+export const setInviteActive = (code, active) => updateDoc(doc(db, 'accessInvites', code), { active });
+export async function listRedeemed(code) {
+  const s = await getDocs(collection(db, 'accessInvites', code, 'redeemed'));
+  return s.docs.map((d) => ({ uid: d.id, ...d.data() }));
+}
+export async function listAccess() {
+  const s = await getDocs(collection(db, 'access'));
+  return s.docs.map((d) => ({ uid: d.id, ...d.data() }));
+}
+export const setAccessActive = (uid, active) => updateDoc(doc(db, 'access', uid), { active, changedAt: serverTimestamp() });
+export const setAccessPlan = (uid, plan) => updateDoc(doc(db, 'access', uid), { plan, changedAt: serverTimestamp() });
+export async function grandfatherExisting(beforeIso) {
+  const { data } = await httpsCallable(functions, 'grandfather', { timeout: 300000 })({ before: beforeIso });
+  return data;
+}
+export async function listPurchases() {
+  const s = await getDocs(query(collection(db, 'purchases'), orderBy('at', 'desc')));
+  return s.docs.map((d) => ({ id: d.id, ...d.data() }));
+}

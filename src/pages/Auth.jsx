@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword, GoogleAuthProvider, sendEmailVerification, sendPasswordResetEmail,
   signInWithEmailAndPassword, signInWithPopup, updateProfile,
 } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
 import { Logo } from '../components/Logo.jsx';
+import { inviteProblem, readAccessInvite } from '../lib/access.js';
 
 const MESSAGES = {
   'auth/invalid-credential': 'That email and password do not match.',
@@ -15,9 +16,15 @@ const MESSAGES = {
   'auth/too-many-requests': 'Too many attempts. Please wait a minute and try again.',
 };
 
-export default function AuthPage({ invited = '' }) {
-  const [mode, setMode] = useState(invited ? 'signup' : 'signin');
-  const [role, setRole] = useState('couple');
+export default function AuthPage({ invited = '', code = '', startMode = '', plan = '' }) {
+  const [mode, setMode] = useState(invited || startMode === 'signup' ? 'signup' : 'signin');
+  const [role, setRole] = useState(plan === 'planner' ? 'planner' : 'couple');
+  // A free-access link from the studio (#/access/CODE): show what it gives.
+  const [gift, setGift] = useState(null);
+  useEffect(() => {
+    if (invited !== 'access' || !code) return;
+    readAccessInvite(code).then((inv) => setGift({ inv, problem: inviteProblem(inv) })).catch(() => setGift(null));
+  }, [invited, code]);
   const [business, setBusiness] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -25,15 +32,16 @@ export default function AuthPage({ invited = '' }) {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Remembered across the sign-up (and the Google window) so the app can
-  // set up a planner account once signed in. Invited couples are always couples.
+  // Remembered across the sign-up, the Google window and the trip to the
+  // payment page, so the right plan is suggested and the planner account gets
+  // its business name once the plan is active.
   const rememberRole = () => {
-    if (mode === 'signup' && role === 'planner' && !invited) {
-      sessionStorage.setItem('signupRole', 'planner');
-      if (business) sessionStorage.setItem('business', business.trim());
-    } else sessionStorage.removeItem('signupRole');
+    if (mode !== 'signup' || invited) return;
+    localStorage.setItem('buyPlan', role);
+    if (role === 'planner' && business) localStorage.setItem('business', business.trim());
   };
-  const isPro = mode === 'signup' && role === 'planner' && !invited;
+  const giftPlanner = gift?.inv?.plan === 'planner' && !gift.problem;
+  const isPro = mode === 'signup' && ((role === 'planner' && !invited) || giftPlanner);
 
   const run = async (fn) => {
     setBusy(true); setMsg('');
@@ -47,7 +55,8 @@ export default function AuthPage({ invited = '' }) {
       run(async () => { await sendPasswordResetEmail(auth, email); setMsg('Check your inbox for a link to reset your password.'); });
     } else if (mode === 'signup') {
       run(async () => {
-        if (name) sessionStorage.setItem('firstName', name.trim());
+        if (name) { sessionStorage.setItem('firstName', name.trim()); localStorage.setItem('firstName', name.trim()); }
+        if (isPro && business) localStorage.setItem('business', business.trim());
         rememberRole();
         const cred = await createUserWithEmailAndPassword(auth, email, password);
         if (name) await updateProfile(cred.user, { displayName: name });
@@ -66,11 +75,17 @@ export default function AuthPage({ invited = '' }) {
         <p className="eyebrow">{isPro ? 'For wedding planners' : 'Your wedding planner'}</p>
         <h1>{mode === 'signup' ? (isPro ? 'Create your planner account' : 'Begin your planner') : mode === 'reset' ? 'Reset your password' : 'Welcome back'}</h1>
         <p className="lede">
-          {invited === 'pro' && mode !== 'reset'
+          {invited === 'access' && gift?.problem && mode !== 'reset'
+            ? gift.problem
+            : invited === 'access' && gift && mode !== 'reset'
+            ? `You’ve been given free access${giftPlanner ? ' as a wedding planner' : ''}. Create your account (or sign in) and you’re in.`
+            : invited === 'pro' && mode !== 'reset'
             ? 'Your wedding planner invited you. Create an account (or sign in), and you can share your planner with them.'
             : isPro
               ? 'See and help with the planners of the couples you work with. Each couple chooses to share theirs with you.'
-              : mode === 'signup'
+              : mode === 'signup' && !invited
+                ? 'A private place for the two of you to plan everything, from first ideas to the last dance. Create your login, then choose your plan.'
+                : mode === 'signup'
                 ? 'A private place for the two of you to plan everything, from first ideas to the last dance.'
                 : 'Feel everything. We’ll help you keep track of the rest.'}
         </p>
@@ -98,7 +113,7 @@ export default function AuthPage({ invited = '' }) {
         {mode !== 'reset' && (
           <>
             <div className="or"><span>or</span></div>
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => { rememberRole(); if (isPro && name) sessionStorage.setItem('firstName', name.trim()); run(() => signInWithPopup(auth, new GoogleAuthProvider())); }}>Continue with Google</button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => { rememberRole(); if (isPro && name) localStorage.setItem('firstName', name.trim()); if (isPro && business) localStorage.setItem('business', business.trim()); run(() => signInWithPopup(auth, new GoogleAuthProvider())); }}>Continue with Google</button>
           </>
         )}
         {msg && <p className="note">{msg}</p>}
@@ -106,6 +121,7 @@ export default function AuthPage({ invited = '' }) {
           {mode !== 'signin' && <button type="button" className="link-btn" onClick={() => setMode('signin')}>I already have an account</button>}
           {mode !== 'signup' && <button type="button" className="link-btn" onClick={() => setMode('signup')}>Create an account</button>}
           {mode === 'signin' && <button type="button" className="link-btn" onClick={() => setMode('reset')}>Forgot password?</button>}
+          <a className="link-btn" href="#/">About the planner</a>
         </div>
       </div>
     </div>
