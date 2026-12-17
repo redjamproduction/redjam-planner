@@ -3,9 +3,9 @@
 A private planning app for couples who book REDJAM. Built from the "Client Wedding Planner"
 Canva template (all 19 sections) and styled after reziaandjamal.com.
 
-**Stack:** React + Vite, Firebase Authentication, Cloud Firestore, Firebase Hosting, and three small
-Cloud Functions for payments (Stripe). Functions need the pay-as-you-go **Blaze** plan; at this size it
-stays inside the free allowances, so set a budget alert and expect $0.
+**Stack:** React + Vite, Firebase Authentication, Cloud Firestore, Firebase Hosting (all on the free
+**Spark** plan), plus a small free **Cloudflare Worker** for payments (`payments/`), so Firebase never
+needs the paid plan and the Gemini voice stays on Google's free tier.
 
 ## What couples get
 - Sign in with email/password or Google; invite a partner with a code or link; live sync between both of them.
@@ -45,31 +45,37 @@ Cloud Storage now needs the paid Blaze plan, so photos are stored as small Fires
   planner's invite never need it. The rules enforce this (`npm run test:rules`).
 - **Studio → Access & links** (`#/studio/access`): make links (couple or wedding planner, number of uses,
   expiry, switch off), see who has access and why, payments, and "Existing users keep access".
-- Functions (`functions/index.js`): `createCheckout` (opens Stripe Checkout for the signed-in person),
-  `stripeWebhook` (Stripe confirms payment, refunds and cancelled plans), `grandfather` (studio only).
+- Payment service (`payments/`, Cloudflare Worker): `POST /checkout` (opens Stripe Checkout for the
+  signed-in person) and `POST /webhook` (Stripe confirms payments, full refunds and cancelled yearly plans).
+  It signs in to Firebase as its own account (`payments-service@…`), whose uid is the only one
+  `isPaymentsBot()` in the rules lets write `access/` and `purchases/`. Tests: `npm run test:payments`.
   A one-time Stripe price gives lasting access; a recurring price works as a subscription automatically.
+- "Existing users keep access" runs in the Studio itself: everyone in a couple's planner gets couple
+  access, every wedding-planner account gets the planner plan.
 
-### Stripe + Blaze setup (one time)
-1. Firebase console → ⚙ → Usage and billing → **Modify plan → Blaze**. Then **Budgets & alerts** → a $5 budget.
-2. In Stripe (test mode first): **Product catalog → Add product** twice: "Planner for couples" ($79, **one-off** price)
-   and "Planner for wedding planners" ($249, **yearly recurring** price). Copy each **price ID** (`price_…`).
-3. Copy `functions/.env.example` to `functions/.env` and paste the two price IDs.
-4. Stripe → Developers → API keys: copy the **secret key**. On the Mac, in the project folder:
-   `npx firebase-tools functions:secrets:set STRIPE_SECRET_KEY` and paste it.
-5. `npm --prefix functions install && npx firebase-tools deploy --only functions`. Note the
-   `stripeWebhook` URL it prints.
-6. Stripe → Developers → Webhooks → **Add endpoint** with that URL and these events:
+### Payment service setup (one time, from the Mac)
+1. Stripe: products "Wedding Planner for Couples" ($79 one-off) and "Wedding Planner for Planners"
+   ($249 yearly). Put their price IDs in `payments/wrangler.toml`.
+2. `cd payments && npm install && npx wrangler login && npx wrangler deploy`. Put the workers.dev URL
+   in `PAYMENTS_URL` in `src/firebase-config.js`.
+3. The service's own Firebase account: sign it up once with a random password (Identity Toolkit
+   `accounts:signUp` with the web API key), store the password with `npx wrangler secret put BOT_PASSWORD`,
+   and put its uid in `isPaymentsBot()` in `firestore.rules`.
+4. Stripe secret key: copy it in Stripe → Developers → API keys, then `pbpaste | npx wrangler secret put STRIPE_SECRET_KEY`.
+5. Stripe → Developers → Webhooks → add endpoint `<worker URL>/webhook` with events
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`,
-   `customer.subscription.updated`, `customer.subscription.deleted`. Copy its **signing secret** (`whsec_…`) and run
-   `npx firebase-tools functions:secrets:set STRIPE_WEBHOOK_SECRET`, then deploy functions again.
-7. Stripe → Settings → Emails: turn on receipts. Test with card `4242 4242 4242 4242`.
-8. Going live later: repeat 2, 4 and 6 with live-mode keys and prices.
+   `customer.subscription.updated`, `customer.subscription.deleted`; copy its signing secret, then
+   `pbpaste | npx wrangler secret put STRIPE_WEBHOOK_SECRET`.
+6. Test card: `4242 4242 4242 4242`, any future date, any CVC. Going live: repeat 1, 4 and 5 in live mode.
 
 ### Rollout order (so nobody is locked out)
-1. Deploy functions (above).
-2. Deploy hosting to the **preview** channel; in its Studio → Access & links press **Give them access**.
-3. Deploy hosting **and** rules live (`npm run deploy`), then press **Give them access** once more,
-   with the time set to just after the deploy, to catch anyone who signed up in between.
+Preview links share the live database and rules, so:
+1. Set up the payment service (above) and deploy hosting to the **preview** channel.
+2. Deploy the **rules** (`npx firebase-tools deploy --only firestore:rules`) and straight away open the
+   preview's Studio → Access & links → **Give them access**. (Until then, only *starting a new planner*
+   is blocked for people without an access record; everything else keeps working.)
+3. Test a purchase on the preview with the test card, then deploy hosting live and press
+   **Give them access** once more.
 
 ## Setup (one time)
 1. In the [Firebase console](https://console.firebase.google.com): open your project (Spark plan is fine).
