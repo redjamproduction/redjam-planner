@@ -51,8 +51,8 @@ Cloud Storage now needs the paid Blaze plan, so photos are stored as small Fires
 
 ### Stripe + Blaze setup (one time)
 1. Firebase console → ⚙ → Usage and billing → **Modify plan → Blaze**. Then **Budgets & alerts** → a $5 budget.
-2. In Stripe (test mode first): **Product catalog → Add product** twice: "Planner for couples" (one-off price)
-   and "Planner for wedding planners" (one-off or yearly). Copy each **price ID** (`price_…`).
+2. In Stripe (test mode first): **Product catalog → Add product** twice: "Planner for couples" ($79, **one-off** price)
+   and "Planner for wedding planners" ($299, **one-off** price). Copy each **price ID** (`price_…`).
 3. Copy `functions/.env.example` to `functions/.env` and paste the two price IDs.
 4. Stripe → Developers → API keys: copy the **secret key**. On the Mac, in the project folder:
    `npx firebase-tools functions:secrets:set STRIPE_SECRET_KEY` and paste it.
