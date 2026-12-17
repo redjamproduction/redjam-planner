@@ -46,7 +46,7 @@ service cloud.firestore {
     // The payment service (payments/, a Cloudflare Worker) signs in as its own
     // Firebase account to record purchases and switch access on or off.
     function isPaymentsBot() {
-      return signedIn() && request.auth.uid == 'PAYMENTS_BOT_UID';
+      return signedIn() && request.auth.uid == 'ZlOQcq86BhMqQeEqS1sObMDzhSo2';
     }
     function hasPlannerAccess() {
       return isAdmin() || (hasAccess() && get(accessDoc()).data.plan == 'planner');
