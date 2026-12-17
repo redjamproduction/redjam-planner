@@ -9,9 +9,10 @@ FIREBASE_PROJECT_ID = "redjam-planner"
 # The public web API key from src/firebase-config.js (not secret; used to check who is signed in).
 FIREBASE_API_KEY = "AIzaSyBJx0Ug_gCa34AQkPy77O31AZ_O7UDHZmI"
 APP_URL = "https://redjam-planner.web.app"
-# Stripe price IDs (not secret). Couple = one-off price, planner = yearly price.
-STRIPE_PRICE_COUPLE = "price_REPLACE_ME"
-STRIPE_PRICE_PLANNER = "price_REPLACE_ME"
+# Stripe price IDs (not secret). Couple = $79 one-off, planner = $249 yearly.
+# These are the TEST (sandbox) prices; swap for the live ones when going live.
+STRIPE_PRICE_COUPLE = "price_1UnZz76bwcdM619LJcFfJQB1"
+STRIPE_PRICE_PLANNER = "price_1UnZzY6bwcdM619L80tjlW05"
 # Must match STUDIO_EMAILS in src/firebase-config.js and isAdmin() in firestore.rules.
 STUDIO_EMAILS = "hello@redjamproduction.com"
 
