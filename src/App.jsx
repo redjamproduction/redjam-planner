@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, isConfigured } from './lib/firebase.js';
 import { go, useRoute } from './lib/route.js';
@@ -7,10 +7,12 @@ import { createPlannerProfile, loadProfile } from './lib/store.js';
 import { isActive, isPlannerPlan, readAccessInvite, redeemAccessInvite, watchAccess } from './lib/access.js';
 import AuthPage from './pages/Auth.jsx';
 import Sales from './pages/Sales.jsx';
+import Policies, { POLICY_ROUTES } from './pages/Policies.jsx';
 import Home from './pages/Home.jsx';
-import Planner from './pages/Planner.jsx';
-import Studio from './pages/Studio.jsx';
-import Pro from './pages/Pro.jsx';
+// Bigger pages load only when opened, so the sales page and sign-in stay light.
+const Planner = lazy(() => import('./pages/Planner.jsx'));
+const Studio = lazy(() => import('./pages/Studio.jsx'));
+const Pro = lazy(() => import('./pages/Pro.jsx'));
 import { Logo } from './components/Logo.jsx';
 import { Welcome } from './components/BuyBox.jsx';
 
@@ -75,6 +77,7 @@ export default function App() {
   if (route[0] === 'pro' && route[1]) sessionStorage.setItem('proCode', route[1]);
   if (route[0] === 'access' && route[1]) sessionStorage.setItem('accessCode', route[1]);
   if (route[0] === 'signup' && (route[1] === 'couple' || route[1] === 'planner')) localStorage.setItem('buyPlan', route[1]);
+  if (POLICY_ROUTES.includes(route[0])) return <Policies page={route[0]} />;
   if (user === undefined) return <div className="center-page"><Logo /></div>;
   if (!user) {
     if (!SIGN_IN_ROUTES.includes(route[0])) return <Sales audience={route[0] === 'planners' ? 'planner' : 'couple'} />;
@@ -87,11 +90,12 @@ export default function App() {
   const pendingJoin = sessionStorage.getItem('joinCode');
 
   if (route[0] === 'welcome') return <Welcome access={access} />;
-  if (route[0] === 'p' && route[1]) return <Planner key={route[1]} pid={route[1]} sectionId={route[2]} user={user} isStudio={isStudio} />;
-  if (route[0] === 'studio' && isStudio) return <Studio tab={route[1] || ''} />;
+  const wait = <div className="center-page"><Logo /></div>;
+  if (route[0] === 'p' && route[1]) return <Suspense fallback={wait}><Planner key={route[1]} pid={route[1]} sectionId={route[2]} user={user} isStudio={isStudio} /></Suspense>;
+  if (route[0] === 'studio' && isStudio) return <Suspense fallback={wait}><Studio tab={route[1] || ''} /></Suspense>;
   if (isPlannerAccount && !pendingJoin) {
     sessionStorage.removeItem('proCode');
-    return <Pro user={user} profile={profile} setProfile={setProfile} isStudio={isStudio} access={access} note={accessMsg} />;
+    return <Suspense fallback={wait}><Pro user={user} profile={profile} setProfile={setProfile} isStudio={isStudio} access={access} note={accessMsg} /></Suspense>;
   }
   const joinCode = route[0] === 'join' ? route[1] : pendingJoin;
   if (pendingJoin) sessionStorage.removeItem('joinCode');

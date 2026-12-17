@@ -55,6 +55,7 @@ export function BuyBox({ plans = ['couple', 'planner'], intro }) {
       </form>
       {ok && <p className="note">{ok}</p>}
       {err && <p className="error">{err}</p>}
+      <p className="muted small">Secure checkout by Stripe. <a href="#/refunds">Refund policy</a> · <a href="#/terms">Terms</a></p>
     </div>
   );
 }

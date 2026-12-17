@@ -117,6 +117,7 @@ export default function AuthPage({ invited = '', code = '', startMode = '', plan
           </>
         )}
         {msg && <p className="note">{msg}</p>}
+        {mode === 'signup' && <p className="muted small">By creating an account you agree to the <a href="#/terms">terms</a> and <a href="#/privacy">privacy policy</a>.</p>}
         <div className="auth-links">
           {mode !== 'signin' && <button type="button" className="link-btn" onClick={() => setMode('signin')}>I already have an account</button>}
           {mode !== 'signup' && <button type="button" className="link-btn" onClick={() => setMode('signup')}>Create an account</button>}

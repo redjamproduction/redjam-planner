@@ -102,5 +102,40 @@ await test('planner subscription: on when paid, off when cancelled', async () =>
   await hook({ id: 'evt_6', type: 'customer.subscription.deleted', data: { object: { id: 'sub_1', status: 'canceled' } } });
   assert.equal((await access(u.localId)).active.booleanValue, false);
 });
+// ── Mood-board photos (R2) ──
+const bucket = new Map();
+env.IMAGES = {
+  put: async (k, body, o) => { bucket.set(k, { body: new Uint8Array(body), type: o?.httpMetadata?.contentType }); },
+  get: async (k) => (bucket.has(k) ? { body: bucket.get(k).body, httpMetadata: { contentType: bucket.get(k).type } } : null),
+  delete: async (k) => { bucket.delete(k); },
+};
+globalThis.caches = { default: { match: async () => undefined, put: async () => {}, delete: async () => {} } };
+const img = (method, path, { token, body, type = 'image/jpeg', pid } = {}) => {
+  const h = new Map(Object.entries({ origin: 'https://redjam-planner.web.app', 'content-type': type, ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pid ? { 'x-planner-id': pid } : {}) }));
+  return worker.fetch({ url: `https://pay.test${path}`, method, headers: { get: (k) => h.get(k.toLowerCase()) ?? null }, arrayBuffer: async () => body || new ArrayBuffer(0) }, env);
+};
+const PID = 'plannerAbc123';
+await fetch(`${FS}/v1/projects/${P}/databases/(default)/documents/planners?documentId=${PID}`, { method: 'POST', headers: owner, body: JSON.stringify({ fields: { members: { arrayValue: { values: [{ stringValue: nina.localId }] } }, ownerUid: { stringValue: nina.localId } } }) });
+const otto = await signUp('otto@x.com');
+await test('photos: only people in the planner can add them; anyone with the address can view', async () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]).buffer;
+  assert.equal((await img('POST', '/img', { body: jpeg, pid: PID })).status, 401);
+  assert.equal((await img('POST', '/img', { token: otto.idToken, body: jpeg, pid: PID })).status, 403);
+  assert.equal((await img('POST', '/img', { token: nina.idToken, body: jpeg, pid: PID, type: 'text/html' })).status, 400);
+  assert.equal((await img('POST', '/img', { token: nina.idToken, body: new ArrayBuffer(500 * 1024), pid: PID })).status, 413);
+  const r = await img('POST', '/img', { token: nina.idToken, body: jpeg, pid: PID });
+  const { id, url } = await r.json();
+  assert.equal(r.status, 200);
+  assert.match(id, /^[a-f0-9]{32}\.jpg$/);
+  assert.equal(url, `https://pay.test/img/${PID}/${id}`);
+  const got = await img('GET', `/img/${PID}/${id}`);
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('access-control-allow-origin'), '*');
+  assert.equal(got.headers.get('content-type'), 'image/jpeg');
+  assert.equal(new Uint8Array(await got.arrayBuffer())[0], 0xff);
+  assert.equal((await img('DELETE', `/img/${PID}/${id}`, { token: otto.idToken })).status, 403);
+  assert.equal((await img('DELETE', `/img/${PID}/${id}`, { token: nina.idToken })).status, 200);
+  assert.equal((await img('GET', `/img/${PID}/${id}`)).status, 404);
+});
 stripe.close();
 console.log(`${passed} payment tests passed`);

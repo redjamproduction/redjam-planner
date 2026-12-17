@@ -16,6 +16,11 @@ STRIPE_PRICE_PLANNER = "price_1UnaOwQCWULsy5JptW7kW46K"
 # The payment service's own Firebase sign-in (its uid is in firestore.rules, isPaymentsBot()).
 BOT_EMAIL = "payments-service@redjam-planner.firebaseapp.com"
 
+# Mood-board photos. Create once with: npx wrangler r2 bucket create redjam-planner-photos
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "redjam-planner-photos"
+
 # Secrets (set once with: npx wrangler secret put NAME)
 #   STRIPE_SECRET_KEY      Stripe → Developers → API keys → Secret key
 #   STRIPE_WEBHOOK_SECRET  Stripe → Developers → Webhooks → your endpoint → Signing secret

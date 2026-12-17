@@ -834,3 +834,8 @@ table.grid td.col-text .in { min-width: 7rem; }
 .studio-access .block { margin-bottom: 1.5rem; }
 .plans.single { max-width: 26rem; grid-template-columns: 1fr; }
 @media (max-width: 520px) { .sales-top .topbar-right > a.link-btn:first-child { display: none; } }
+/* Terms, privacy and refund pages */
+.policy-main { max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+.policy-main h1 { margin: .25rem 0 1.5rem; }
+.policy-main p { line-height: 1.7; margin: 0 0 1rem; }
+.policy-links { margin-top: 2.5rem; }

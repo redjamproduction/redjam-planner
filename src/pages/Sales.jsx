@@ -1,3 +1,4 @@
+import { PolicyLinks } from './Policies.jsx';
 import { Logo } from '../components/Logo.jsx';
 import { SALES } from '../sales-config.js';
 
@@ -93,6 +94,7 @@ export default function Sales({ audience = 'couple' }) {
       <footer className="sales-foot">
         <Logo small />
         <p className="muted small">© {new Date().getFullYear()} REDJAM Production LLC · <a className="link-btn" href="#/signin">Sign in</a></p>
+        <PolicyLinks />
       </footer>
     </div>
   );

@@ -67,6 +67,16 @@ Cloud Storage now needs the paid Blaze plan, so photos are stored as small Fires
    `customer.subscription.updated`, `customer.subscription.deleted`; copy its signing secret, then
    `pbpaste | npx wrangler secret put STRIPE_WEBHOOK_SECRET`.
 6. Test card: `4242 4242 4242 4242`, any future date, any CVC. Going live: repeat 1, 4 and 5 in live mode.
+7. Mood-board photos live in Cloudflare R2 (free up to 10 GB): enable R2 in the Cloudflare dashboard,
+   then `npx wrangler r2 bucket create redjam-planner-photos` (bound as `IMAGES` in `wrangler.toml`).
+   Older planners' in-database photos move there automatically the first time their mood board opens.
+
+### Built to stay on free plans
+- Studio pages load 25 couples / 50 people at a time ("Load more"; search a full email + Enter).
+- Planner, Studio and wedding-planner pages load only when opened; voice loads when used.
+- Photos are listed in the planner document (no extra reads); autosave batches edits (4 s pause, 20 s max).
+- What only the paid Firebase plan (Blaze) lifts: 50k reads / 20k writes a day, and Gemini voice's
+  shared free limit (about 40 people talking at the same moment; others get the simpler voice).
 
 ### Rollout order (so nobody is locked out)
 Preview links share the live database and rules, so:

@@ -3,7 +3,7 @@
 // Written by the Stripe payment function, by the studio, or by the person
 // while redeeming a free-access link (#/access/CODE). See firestore.rules.
 import {
-  collection, doc, getDoc, getDocs, increment, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch,
+  collection, doc, getDoc, getDocs, increment, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAfter, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from './firebase.js';
 import { PAYMENTS_URL } from '../firebase-config.js';
@@ -95,8 +95,15 @@ export async function listRedeemed(code) {
   const s = await getDocs(collection(db, 'accessInvites', code, 'redeemed'));
   return s.docs.map((d) => ({ uid: d.id, ...d.data() }));
 }
-export async function listAccess() {
-  const s = await getDocs(collection(db, 'access'));
+// Newest first, a page at a time (cheap with thousands of customers).
+export const ACCESS_PAGE = 50;
+export async function listAccess(after = null) {
+  const s = await getDocs(query(collection(db, 'access'), orderBy('at', 'desc'), ...(after ? [startAfter(after)] : []), limit(ACCESS_PAGE)));
+  return { rows: s.docs.map((d) => ({ uid: d.id, ...d.data() })), next: s.docs.length === ACCESS_PAGE ? s.docs[s.docs.length - 1] : null };
+}
+export async function findAccessByEmail(email) {
+  const e = email.trim();
+  const s = await getDocs(query(collection(db, 'access'), where('email', 'in', [...new Set([e, e.toLowerCase()])]), limit(ACCESS_PAGE)));
   return s.docs.map((d) => ({ uid: d.id, ...d.data() }));
 }
 export const setAccessActive = (uid, active) => updateDoc(doc(db, 'access', uid), { active, changedAt: serverTimestamp() });
@@ -123,7 +130,7 @@ export async function grandfatherExisting() {
   }
   return { checked: people.size, given: fresh.length, skipped: people.size - fresh.length };
 }
-export async function listPurchases() {
-  const s = await getDocs(query(collection(db, 'purchases'), orderBy('at', 'desc')));
-  return s.docs.map((d) => ({ id: d.id, ...d.data() }));
+export async function listPurchases(after = null) {
+  const s = await getDocs(query(collection(db, 'purchases'), orderBy('at', 'desc'), ...(after ? [startAfter(after)] : []), limit(ACCESS_PAGE)));
+  return { rows: s.docs.map((d) => ({ id: d.id, ...d.data() })), next: s.docs.length === ACCESS_PAGE ? s.docs[s.docs.length - 1] : null };
 }

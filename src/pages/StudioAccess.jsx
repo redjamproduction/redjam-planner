@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import {
-  accessLink, createAccessInvite, grandfatherExisting, listAccess, listAccessInvites, listPurchases, listRedeemed,
+  accessLink, createAccessInvite, findAccessByEmail, grandfatherExisting, listAccess, listAccessInvites, listPurchases, listRedeemed,
   setAccessActive, setAccessPlan, setInviteActive,
 } from '../lib/access.js';
 
@@ -19,17 +19,19 @@ export default function StudioAccess() {
   const load = () => {
     setErr('');
     listAccessInvites().then(setLinks).catch((e) => setErr(e.message));
-    listAccess().then((l) => setPeople(l.sort((a, b) => (b.at?.toMillis?.() || 0) - (a.at?.toMillis?.() || 0)))).catch((e) => setErr(e.message));
-    listPurchases().then(setBuys).catch(() => setBuys([]));
+    listAccess().then(setPeople).catch((e) => setErr(e.message));
+    listPurchases().then(setBuys).catch(() => setBuys({ rows: [], next: null }));
   };
+  // "Load more": the next page, added to the bottom.
+  const more = (fn, cur, set) => fn(cur.next).then((p) => set({ rows: [...cur.rows, ...p.rows], next: p.next })).catch((e) => setErr(e.message));
   useEffect(load, []);
   return (
     <div className="studio-access">
       {err && <p className="error">{err}</p>}
       <NewLink onMade={load} />
       <Links links={links} reload={load} />
-      <People people={people} reload={load} />
-      <Purchases buys={buys} />
+      <People people={people} reload={load} more={() => more(listAccess, people, setPeople)} />
+      <Purchases buys={buys} more={() => more(listPurchases, buys, setBuys)} />
       <Existing onDone={load} />
     </div>
   );
@@ -112,15 +114,17 @@ function Links({ links, reload }) {
   );
 }
 
-function People({ people, reload }) {
+function People({ people, reload, more }) {
   const [q, setQ] = useState('');
-  const rows = (people || []).filter((p) => !q || `${p.email} ${p.label || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const [found, setFound] = useState(null);
+  const find = (e) => { e.preventDefault(); if (q.includes('@')) findAccessByEmail(q).then(setFound); };
+  const rows = found || (people?.rows || []).filter((p) => !q || q.includes('@') || `${p.email} ${p.label || ''}`.toLowerCase().includes(q.toLowerCase()));
   const act = async (fn) => { await fn(); reload(); };
   return (
     <section className="block">
       <h2>People with access</h2>
       <p className="muted">Switching someone off only stops them starting something new. Planners they already have keep working.</p>
-      <div className="toolbar"><input className="in" type="search" placeholder="Search by email" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <form className="toolbar" onSubmit={find}><input className="in" type="search" placeholder="Search, or a full email + Enter" value={q} onChange={(e) => { setQ(e.target.value); setFound(null); }} /></form>
       {!people ? <p className="muted">Loading…</p> : (
         <div className="table-wrap">
           <table className="grid studio">
@@ -139,16 +143,17 @@ function People({ people, reload }) {
                   </td>
                 </tr>
               ))}
-              {!rows.length && <tr><td colSpan={6} className="empty">Nobody yet.</td></tr>}
+              {!rows.length && <tr><td colSpan={6} className="empty">{found ? 'Nobody with that email.' : 'Nobody yet.'}</td></tr>}
             </tbody>
           </table>
+          {!found && people.next && <button type="button" className="link-btn" onClick={more}>Load more</button>}
         </div>
       )}
     </section>
   );
 }
 
-function Purchases({ buys }) {
+function Purchases({ buys, more }) {
   return (
     <section className="block">
       <h2>Payments</h2>
@@ -157,16 +162,17 @@ function Purchases({ buys }) {
           <table className="grid studio">
             <thead><tr><th>Date</th><th>Email</th><th>Plan</th><th>Amount</th><th>Account</th><th /></tr></thead>
             <tbody>
-              {buys.map((b) => (
+              {buys.rows.map((b) => (
                 <tr key={b.id}>
                   <td>{day(b.at)}</td><td>{b.email}</td><td>{PLAN[b.plan]}</td><td>{money(b.amount, b.currency)}</td>
                   <td>{b.uid ? 'Access given' : <span className="error">No account attached: make them a 1-use link</span>}</td>
                   <td className="muted small">{b.livemode ? '' : 'test'}</td>
                 </tr>
               ))}
-              {!buys.length && <tr><td colSpan={6} className="empty">No payments yet.</td></tr>}
+              {!buys.rows.length && <tr><td colSpan={6} className="empty">No payments yet.</td></tr>}
             </tbody>
           </table>
+          {buys.next && <button type="button" className="link-btn" onClick={more}>Load more</button>}
         </div>
       )}
     </section>

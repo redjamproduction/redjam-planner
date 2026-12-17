@@ -13,4 +13,4 @@ export const STUDIO_EMAILS = ['hello@redjamproduction.com'];
 
 // The payment service (Cloudflare Worker in payments/). Its address is shown
 // after `npx wrangler deploy`, e.g. https://redjam-planner-payments.<you>.workers.dev
-export const PAYMENTS_URL = 'https://redjam-planner-payments.redjam-planner-payments.workers.dev';
+export const PAYMENTS_URL = import.meta.env.VITE_PAYMENTS_URL || 'https://redjam-planner-payments.redjam-planner-payments.workers.dev';

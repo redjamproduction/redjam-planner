@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  doc, onSnapshot, updateDoc, setDoc, getDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs,
-  arrayUnion, arrayRemove, addDoc, orderBy, deleteField,
+  doc, onSnapshot, updateDoc, setDoc, getDoc, getDocFromCache, deleteDoc, serverTimestamp, collection, query, where, getDocs,
+  arrayUnion, arrayRemove, addDoc, orderBy, deleteField, limit, startAfter,
 } from 'firebase/firestore';
 import { auth, db } from './firebase.js';
+import { PAYMENTS_URL } from '../firebase-config.js';
 
 // ── Free-plan budget ─────────────────────────────────────────────
 // One document per couple. Edits are batched: we wait until typing pauses
 // (SAVE_DELAY) and then write only the blocks that changed, in ONE write.
 // A couple editing for an hour typically costs ~30–80 writes.
-const SAVE_DELAY = 2500;
-const MAX_WAIT = 15000;
+const SAVE_DELAY = 4000;
+const MAX_WAIT = 20000;
 
 const setPath = (obj, path, value) => {
   const [s, k] = path;
@@ -32,6 +33,7 @@ export function usePlanner(pid) {
     return onSnapshot(ref, { includeMetadataChanges: false }, (snap) => {
       if (!snap.exists()) { setError('not-found'); return; }
       const remote = snap.data();
+      notePhotos(snap.id, remote);
       // Keep any local edits that have not been sent yet.
       let data = remote.data || {};
       for (const [p, v] of dirty.current) data = setPath(data, p.split('.'), v);
@@ -106,9 +108,25 @@ export async function listMyPlanners(uid) {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
-export async function listAllPlanners() {
-  const snap = await getDocs(query(collection(db, 'planners'), orderBy('weddingDate')));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+// Studio: couples a page at a time so opening the Studio stays cheap with
+// thousands of couples. Upcoming weddings soonest first (couples without a
+// date come first, on the first page); past weddings newest first.
+export const STUDIO_PAGE = 25;
+const today = () => new Date().toISOString().slice(0, 10);
+const asRows = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+export async function listPlannersPage({ past = false, after = null } = {}) {
+  const base = collection(db, 'planners');
+  const q = past
+    ? query(base, where('weddingDate', '<', today()), where('weddingDate', '>', ''), orderBy('weddingDate', 'desc'), ...(after ? [startAfter(after)] : []), limit(STUDIO_PAGE))
+    : query(base, where('weddingDate', '>=', today()), orderBy('weddingDate'), ...(after ? [startAfter(after)] : []), limit(STUDIO_PAGE));
+  const snap = await getDocs(q);
+  let rows = asRows(snap);
+  if (!past && !after) rows = asRows(await getDocs(query(base, where('weddingDate', '==', ''), limit(STUDIO_PAGE)))).concat(rows);
+  return { rows, next: snap.docs.length === STUDIO_PAGE ? snap.docs[snap.docs.length - 1] : null };
+}
+// Studio search by a couple's sign-in email (exact match, any wedding date).
+export async function findPlannersByEmail(email) {
+  return asRows(await getDocs(query(collection(db, 'planners'), where('memberEmails', 'array-contains-any', [...new Set([email.trim(), email.trim().toLowerCase()])]), limit(STUDIO_PAGE))));
 }
 
 export async function createPlanner({ nameA, nameB, weddingDate, location }) {
@@ -119,7 +137,7 @@ export async function createPlanner({ nameA, nameB, weddingDate, location }) {
     ownerUid: u.uid, members: [u.uid], memberEmails: [u.email || ''],
     nameA, nameB, weddingDate: weddingDate || '', location: location || '',
     dateSetAt: weddingDate ? new Date().toISOString().slice(0, 10) : '',
-    joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {},
+    joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {}, photos: {}, photosMoved: true,
   });
   await setDoc(doc(db, 'invites', code), { plannerId: ref.id });
   return ref.id;
@@ -216,7 +234,7 @@ export async function createDraftPlanner({ nameA, nameB, weddingDate, location }
     proUids: [u.uid], pros: { [u.uid]: { name: profile?.name || '', business: profile?.business || '' } },
     nameA, nameB, weddingDate: weddingDate || '', location: location || '',
     dateSetAt: weddingDate ? new Date().toISOString().slice(0, 10) : '',
-    joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {},
+    joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {}, photos: {}, photosMoved: true,
   });
   await setDoc(doc(db, 'invites', code), { plannerId: ref.id, draft: true });
   return ref.id;
@@ -230,42 +248,109 @@ export async function deletePlanner(pid, code) {
 }
 
 // ── Inspiration images ─────────────────────────────────────────
-// Firebase Storage needs the paid plan, so images are shrunk in the browser
-// (max 1000px, ~60–100 KB) and saved as small Firestore documents. They are
-// only loaded when a mood board is opened, and only once per visit.
+// Photos are shrunk in the browser (max 1000px, ~60–100 KB), stored as files
+// in Cloudflare R2 by the payment service (free up to 10 GB), and listed in
+// the planner document itself (planner.photos), which the app already
+// listens to, so opening a mood board costs no extra database reads.
+// Older planners kept photos inside the database (planners/{pid}/images);
+// they are moved over automatically the first time a mood board opens.
 export const MAX_IMAGES = 60;
 const imageCache = new Map(); // pid -> Promise<array>
+const photoMaps = new Map(); // pid -> latest planner.photos from the live planner
 export const imagesBus = new EventTarget();
 const changed = (pid, list) => { imagesBus.dispatchEvent(new CustomEvent('change', { detail: { pid, list } })); return list; };
+const byDate = (m) => Object.entries(m || {}).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+// Called by usePlanner whenever the planner changes (e.g. a partner adds a photo).
+function notePhotos(pid, remote) {
+  const m = remote.photos || {};
+  const prev = photoMaps.get(pid);
+  photoMaps.set(pid, m);
+  if (prev && prev !== m && remote.photosMoved && JSON.stringify(prev) !== JSON.stringify(m)) {
+    const list = byDate(m);
+    imageCache.set(pid, Promise.resolve(list));
+    changed(pid, list);
+  }
+}
+
+async function photoService(method, path, body, headers = {}) {
+  const token = await auth.currentUser?.getIdToken();
+  const r = await fetch(`${PAYMENTS_URL}${path}`, { method, body, headers: { authorization: `Bearer ${token}`, ...headers } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Could not save that photo. Please try again.');
+  return data;
+}
+const dataUrlToBlob = async (src) => (await fetch(src)).blob();
+async function uploadPhoto(pid, src) {
+  const blob = await dataUrlToBlob(src);
+  return photoService('POST', '/img', blob, { 'content-type': blob.type || 'image/jpeg', 'x-planner-id': pid });
+}
+const fileOf = (url) => String(url || '').split('/').pop();
+
+// Moves photos kept in the old place (inside the database) to file storage.
+async function moveOldPhotos(pid) {
+  const snap = await getDocs(query(collection(db, 'planners', pid, 'images'), orderBy('createdAt')));
+  for (const d of snap.docs) {
+    const { src, ...rest } = d.data();
+    if (!String(src).startsWith('data:')) continue;
+    const up = await uploadPhoto(pid, src);
+    await updateDoc(doc(db, 'planners', pid), { [`photos.${d.id}`]: { ...rest, src: up.url } });
+    await deleteDoc(d.ref);
+  }
+  await updateDoc(doc(db, 'planners', pid), { photosMoved: true });
+}
+
+async function readPhotos(pid) {
+  let pl = null;
+  try { pl = (await getDocFromCache(doc(db, 'planners', pid))).data(); } catch { /* not cached yet */ }
+  if (!pl) pl = (await getDoc(doc(db, 'planners', pid))).data() || {};
+  photoMaps.set(pid, pl.photos || {});
+  if (pl.photosMoved) return byDate(pl.photos);
+  // An older planner: show its photos from the old place while moving them.
+  const old = await getDocs(query(collection(db, 'planners', pid, 'images'), orderBy('createdAt')));
+  const list = [...byDate(pl.photos), ...old.docs.map((d) => ({ id: d.id, ...d.data() }))];
+  moveOldPhotos(pid).catch((e) => console.warn('Photos will move next time', e));
+  return list;
+}
 
 export function loadImages(pid, force = false) {
   if (force || !imageCache.has(pid)) {
-    imageCache.set(pid, getDocs(query(collection(db, 'planners', pid, 'images'), orderBy('createdAt')))
-      .then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() })))
-      .catch((e) => { imageCache.delete(pid); throw e; }));
+    imageCache.set(pid, readPhotos(pid).catch((e) => { imageCache.delete(pid); throw e; }));
   }
   return imageCache.get(pid);
 }
 
 export async function addImage(pid, img) {
-  const data = { ...img, createdAt: Date.now(), by: auth.currentUser?.uid || '' };
-  const r = await addDoc(collection(db, 'planners', pid, 'images'), data);
-  const list = await loadImages(pid);
-  const next = [...list, { id: r.id, ...data }];
+  const { src, ...rest } = img;
+  const up = await uploadPhoto(pid, src);
+  const id = fileOf(up.id).replace(/\.\w+$/, '');
+  const data = { ...rest, src: up.url, createdAt: Date.now(), by: auth.currentUser?.uid || '' };
+  await updateDoc(doc(db, 'planners', pid), { [`photos.${id}`]: data });
+  // The live planner may already have added it (a partner's screen does the same).
+  const next = [...(await loadImages(pid)).filter((i) => i.id !== id), { id, ...data }];
   imageCache.set(pid, Promise.resolve(next));
   return changed(pid, next);
 }
 
 export async function removeImage(pid, id) {
-  await deleteDoc(doc(db, 'planners', pid, 'images', id));
-  const next = (await loadImages(pid)).filter((i) => i.id !== id);
+  const list = await loadImages(pid);
+  const img = list.find((i) => i.id === id);
+  if (img && String(img.src).startsWith('data:')) await deleteDoc(doc(db, 'planners', pid, 'images', id));
+  else {
+    await updateDoc(doc(db, 'planners', pid), { [`photos.${id}`]: deleteField() });
+    if (img?.src?.startsWith(PAYMENTS_URL)) photoService('DELETE', `/img/${pid}/${fileOf(img.src)}`).catch(() => {});
+  }
+  const next = list.filter((i) => i.id !== id);
   imageCache.set(pid, Promise.resolve(next));
   return changed(pid, next);
 }
 
 export async function updateImage(pid, id, patch) {
-  await updateDoc(doc(db, 'planners', pid, 'images', id), patch);
-  const next = (await loadImages(pid)).map((i) => (i.id === id ? { ...i, ...patch } : i));
+  const list = await loadImages(pid);
+  const img = list.find((i) => i.id === id);
+  if (img && String(img.src).startsWith('data:')) await updateDoc(doc(db, 'planners', pid, 'images', id), patch);
+  else await updateDoc(doc(db, 'planners', pid), Object.fromEntries(Object.entries(patch).map(([k, v]) => [`photos.${id}.${k}`, v])));
+  const next = list.map((i) => (i.id === id ? { ...i, ...patch } : i));
   imageCache.set(pid, Promise.resolve(next));
   return changed(pid, next);
 }

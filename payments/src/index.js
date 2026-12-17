@@ -1,8 +1,11 @@
 // The planner's payment service (a free Cloudflare Worker, so Firebase can
-// stay on the free Spark plan). Three routes:
+// stay on the free Spark plan). Routes:
 //   POST /checkout     a signed-in person asks to buy a plan → Stripe Checkout page
 //   POST /webhook      Stripe says a payment finished, was refunded, or a plan ended
 //                      → switch access/{uid} on or off in Firestore
+//   POST /img          a couple (or their planner) adds a mood-board photo → R2
+//   GET  /img/PID/ID   shows a photo (public, unguessable address, cached)
+//   DELETE /img/PID/ID removes a photo
 // The website never sees the Stripe secret key or the service's own password.
 import { planFromSession, subscriptionActive, safeReturnUrl, verifyStripeSignature } from './logic.js';
 import { Firestore } from './firestore.js';
@@ -16,6 +19,7 @@ export default {
     try {
       if (req.method === 'POST' && url.pathname === '/webhook') return await webhook(req, env);
       if (req.method === 'POST' && url.pathname === '/checkout') return json(await checkout(req, env, origin), 200, cors);
+      if (url.pathname.startsWith('/img')) return await images(req, env, url, cors);
       if (req.method === 'GET' && url.pathname === '/') return new Response('ok');
       return new Response('Not found', { status: 404 });
     } catch (e) {
@@ -31,7 +35,7 @@ const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(b
 
 function corsHeaders(origin, env) {
   const ok = origin && safeReturnUrl(origin, env.APP_URL, env.FIREBASE_PROJECT_ID) === origin;
-  return ok ? { 'access-control-allow-origin': origin, 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'POST, OPTIONS', vary: 'origin' } : {};
+  return ok ? { 'access-control-allow-origin': origin, 'access-control-allow-headers': 'authorization, content-type, x-planner-id', 'access-control-allow-methods': 'POST, DELETE, OPTIONS', vary: 'origin' } : {};
 }
 
 // Who is calling: checks the Firebase sign-in token with Google.
@@ -151,4 +155,64 @@ export async function handle(event, db) {
     }
     default:
   }
+}
+
+// ── Mood-board photos (Cloudflare R2, free up to 10 GB) ─────────
+// Photos are resized in the browser first (max ~140 KB). Only people who can
+// open the couple's planner can add or remove its photos: we ask Firestore
+// for the planner AS THEM, so the planner's own security rules decide.
+const MAX_PHOTO = 400 * 1024;
+const PHOTO_ID = /^[A-Za-z0-9_-]{6,40}$/;
+async function canEditPlanner(req, env, pid) {
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!token) throw fail(401, 'Please sign in first.');
+  if (!PHOTO_ID.test(pid)) throw fail(400, 'Unknown planner.');
+  const base = env.FIRESTORE_URL || 'https://firestore.googleapis.com';
+  const r = await fetch(`${base}/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/planners/${pid}?mask.fieldPaths=ownerUid`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (r.status === 401) throw fail(401, 'Please sign in again.');
+  if (!r.ok) throw fail(403, 'You can’t change this planner’s photos.');
+}
+function newPhotoId() {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function images(req, env, url, cors) {
+  if (!env.IMAGES) throw fail(503, 'Photo storage is not set up yet.');
+  const parts = url.pathname.split('/').filter(Boolean); // ['img', pid, id.jpg]
+  if (req.method === 'GET' && parts.length === 3) {
+    const cache = caches.default;
+    const hit = await cache.match(req);
+    if (hit) return hit;
+    const obj = await env.IMAGES.get(`${parts[1]}/${parts[2]}`);
+    if (!obj) return new Response('Not found', { status: 404, headers: { 'access-control-allow-origin': '*' } });
+    const res = new Response(obj.body, {
+      headers: {
+        'content-type': obj.httpMetadata?.contentType || 'image/jpeg',
+        'cache-control': 'public, max-age=31536000, immutable',
+        'access-control-allow-origin': '*', // lets the app read colours from the photo
+      },
+    });
+    await cache.put(req, res.clone());
+    return res;
+  }
+  if (req.method === 'POST' && parts.length === 1) {
+    const pid = req.headers.get('x-planner-id') || '';
+    await canEditPlanner(req, env, pid);
+    const type = (req.headers.get('content-type') || '').split(';')[0];
+    if (!['image/jpeg', 'image/webp', 'image/png'].includes(type)) throw fail(400, 'Please upload a photo.');
+    const body = await req.arrayBuffer();
+    if (!body.byteLength || body.byteLength > MAX_PHOTO) throw fail(413, 'That photo is too large.');
+    const id = `${newPhotoId()}.${type === 'image/jpeg' ? 'jpg' : type.split('/')[1]}`;
+    await env.IMAGES.put(`${pid}/${id}`, body, { httpMetadata: { contentType: type } });
+    return json({ id, url: `${url.origin}/img/${pid}/${id}` }, 200, cors);
+  }
+  if (req.method === 'DELETE' && parts.length === 3) {
+    await canEditPlanner(req, env, parts[1]);
+    if (!/^[a-f0-9]{32}\.(jpg|webp|png)$/.test(parts[2])) throw fail(400, 'Unknown photo.');
+    await env.IMAGES.delete(`${parts[1]}/${parts[2]}`);
+    await caches.default.delete(new Request(`${url.origin}/img/${parts[1]}/${parts[2]}`));
+    return json({ ok: true }, 200, cors);
+  }
+  return new Response('Not found', { status: 404 });
 }

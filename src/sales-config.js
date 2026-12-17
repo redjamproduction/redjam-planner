@@ -18,3 +18,11 @@ export const SALES = {
     points: ['Your own “My couples” dashboard', 'Set up planners for couples', 'Your invite link for couples', 'Couples you invite join free', 'Renews once a year'],
   },
 };
+
+// Shown on the policy pages (#/terms, #/privacy, #/refunds).
+export const BUSINESS = {
+  name: 'REDJAM Production LLC',
+  email: 'hello@redjamproduction.com',
+  updated: 'December 17, 2026',
+  refundDays: 14,
+};
