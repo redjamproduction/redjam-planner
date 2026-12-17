@@ -101,8 +101,27 @@ export async function listAccess() {
 }
 export const setAccessActive = (uid, active) => updateDoc(doc(db, 'access', uid), { active, changedAt: serverTimestamp() });
 export const setAccessPlan = (uid, plan) => updateDoc(doc(db, 'access', uid), { plan, changedAt: serverTimestamp() });
-export async function grandfatherExisting(beforeIso) {
-  return pay('/grandfather', { before: beforeIso });
+// Existing users keep access: everyone already in a couple's planner, and
+// every wedding-planner account. Skips anyone who has an access record.
+// Safe to run more than once. Studio only (rules).
+export async function grandfatherExisting() {
+  const [planners, pros, have] = await Promise.all([
+    getDocs(collection(db, 'planners')), getDocs(query(collection(db, 'users'))), getDocs(collection(db, 'access')),
+  ]);
+  const has = new Set(have.docs.map((d) => d.id));
+  const people = new Map();
+  planners.docs.forEach((d) => {
+    const p = d.data();
+    (p.members || []).forEach((uid, i) => { if (!people.has(uid)) people.set(uid, { plan: 'couple', email: (p.memberEmails || [])[i] || '' }); });
+  });
+  pros.docs.forEach((d) => { if (d.data().role === 'planner') people.set(d.id, { plan: 'planner', email: d.data().email || '' }); });
+  const fresh = [...people].filter(([uid]) => !has.has(uid));
+  for (let i = 0; i < fresh.length; i += 400) {
+    const b = writeBatch(db);
+    fresh.slice(i, i + 400).forEach(([uid, x]) => b.set(doc(db, 'access', uid), { active: true, plan: x.plan, source: 'existing', email: x.email, at: serverTimestamp() }));
+    await b.commit();
+  }
+  return { checked: people.size, given: fresh.length, skipped: people.size - fresh.length };
 }
 export async function listPurchases() {
   const s = await getDocs(query(collection(db, 'purchases'), orderBy('at', 'desc')));

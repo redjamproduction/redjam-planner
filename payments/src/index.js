@@ -3,8 +3,7 @@
 //   POST /checkout     a signed-in person asks to buy a plan → Stripe Checkout page
 //   POST /webhook      Stripe says a payment finished, was refunded, or a plan ended
 //                      → switch access/{uid} on or off in Firestore
-//   POST /grandfather  studio only: give access to every account made before a date
-// The website never sees the Stripe secret key or the Google service account.
+// The website never sees the Stripe secret key or the service's own password.
 import { planFromSession, subscriptionActive, safeReturnUrl, verifyStripeSignature } from './logic.js';
 import { Firestore } from './firestore.js';
 
@@ -17,7 +16,6 @@ export default {
     try {
       if (req.method === 'POST' && url.pathname === '/webhook') return await webhook(req, env);
       if (req.method === 'POST' && url.pathname === '/checkout') return json(await checkout(req, env, origin), 200, cors);
-      if (req.method === 'POST' && url.pathname === '/grandfather') return json(await grandfather(req, env), 200, cors);
       if (req.method === 'GET' && url.pathname === '/') return new Response('ok');
       return new Response('Not found', { status: 404 });
     } catch (e) {
@@ -48,7 +46,6 @@ async function caller(req, env) {
   if (!u?.localId) throw fail(401, 'Please sign in again.');
   return { uid: u.localId, email: (u.email || '').toLowerCase(), emailVerified: !!u.emailVerified };
 }
-const isStudio = (who, env) => who.emailVerified && String(env.STUDIO_EMAILS || '').toLowerCase().split(',').map((s) => s.trim()).includes(who.email);
 
 // ── Stripe API (plain fetch, no SDK) ──────────────────────────
 function form(obj, prefix = '', out = new URLSearchParams()) {
@@ -154,25 +151,4 @@ export async function handle(event, db) {
     }
     default:
   }
-}
-
-// ── Existing users keep access ────────────────────────────────
-async function grandfather(req, env) {
-  const who = await caller(req, env);
-  if (!isStudio(who, env)) throw fail(403, 'Studio only.');
-  const { before: raw } = await req.json().catch(() => ({}));
-  const before = raw ? Date.parse(raw) : Date.now();
-  if (Number.isNaN(before)) throw fail(400, 'Bad date.');
-  const db = new Firestore(env);
-  const planners = new Set(await db.idsWhere('users', 'role', 'planner'));
-  // Few requests whatever the number of accounts (Cloudflare's free plan
-  // allows 50 per call): list users 1000 at a time, check and write in batches.
-  const users = [];
-  for await (const u of db.listUsers()) if (Number(u.createdAt) < before) users.push(u);
-  const have = await db.existing(users.map((u) => `access/${u.localId}`));
-  const now = new Date();
-  const fresh = users.filter((u) => !have.has(`access/${u.localId}`));
-  await db.createMany(fresh.map((u) => [`access/${u.localId}`, { active: true, plan: planners.has(u.localId) ? 'planner' : 'couple', source: 'existing', email: u.email || '', at: now }]));
-  const checked = users.length; const given = fresh.length; const skipped = checked - given;
-  return { checked, given, skipped };
 }

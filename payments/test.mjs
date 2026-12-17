@@ -1,6 +1,6 @@
 // Unit tests for the payment service (no network). Run: npm test (in payments/)
 import assert from 'node:assert/strict';
-import { createHmac, generateKeyPairSync, createVerify } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { planFromSession, subscriptionActive, safeReturnUrl, verifyStripeSignature } from './src/logic.js';
 
 assert.equal(planFromSession({ metadata: { plan: 'planner' } }), 'planner');
@@ -29,20 +29,16 @@ assert.equal(await verifyStripeSignature('{"id":"evt_2"}', `t=${t},v1=${sig(t)}`
 assert.equal(await verifyStripeSignature(payload, `t=${t - 1000},v1=${sig(t - 1000)}`, secret), false, 'old events refused');
 assert.equal(await verifyStripeSignature(payload, null, secret), false);
 
-// Service-account sign-in: the JWT we send Google verifies with the key.
-const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const sa = { client_email: 'svc@redjam-planner.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
-let sent;
+// The service signs in as its own account and uses that token for Firestore.
+let signIns = 0;
 globalThis.fetch = async (url, init) => {
-  if (String(url).startsWith('https://oauth2.googleapis.com/token')) { sent = new URLSearchParams(init.body).get('assertion'); return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 })); }
+  if (String(url).includes('accounts:signInWithPassword')) { signIns++; assert.equal(JSON.parse(init.body).password, 'pw'); return new Response(JSON.stringify({ idToken: 'tok', expiresIn: '3600' })); }
   assert.equal(init.headers.authorization, 'Bearer tok');
   return new Response(JSON.stringify({ fields: { active: { booleanValue: true }, plan: { stringValue: 'couple' } } }));
 };
 const { Firestore } = await import('./src/firestore.js');
-const got = await new Firestore({ FIREBASE_PROJECT_ID: 'redjam-planner', GOOGLE_SERVICE_ACCOUNT: JSON.stringify(sa) }).get('access/u1');
-assert.deepEqual(got, { active: true, plan: 'couple' });
-const [h, c, s] = sent.split('.');
-const v = createVerify('RSA-SHA256'); v.update(`${h}.${c}`);
-assert.equal(v.verify(publicKey, Buffer.from(s, 'base64url')), true);
-assert.equal(JSON.parse(Buffer.from(c, 'base64url')).iss, sa.client_email);
+const fs = new Firestore({ FIREBASE_PROJECT_ID: 'redjam-planner', FIREBASE_API_KEY: 'k', BOT_EMAIL: 'b@x', BOT_PASSWORD: 'pw' });
+assert.deepEqual(await fs.get('access/u1'), { active: true, plan: 'couple' });
+await fs.get('access/u2');
+assert.equal(signIns, 1, 'signs in once and reuses the token');
 console.log('payments unit tests passed');

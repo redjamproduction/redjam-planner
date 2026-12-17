@@ -10,7 +10,6 @@ const PLAN = { couple: 'Couple', planner: 'Wedding planner' };
 const SOURCE = { purchase: 'Bought', invite: 'Free link', existing: 'Existing user', studio: 'Studio' };
 const day = (t) => (t?.toDate ? t.toDate().toLocaleDateString(undefined, { dateStyle: 'medium' }) : '');
 const money = (n, c) => (n == null ? '' : new Intl.NumberFormat(undefined, { style: 'currency', currency: (c || 'usd').toUpperCase() }).format(n / 100));
-const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 
 export default function StudioAccess() {
   const [links, setLinks] = useState(null);
@@ -175,14 +174,13 @@ function Purchases({ buys }) {
 }
 
 function Existing({ onDone }) {
-  const [before, setBefore] = useState(nowLocal);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const run = async () => {
     setBusy(true); setMsg('');
     try {
-      const r = await grandfatherExisting(new Date(before).toISOString());
-      setMsg(`Checked ${r.checked} accounts: gave access to ${r.given}, ${r.skipped} already had a record.`);
+      const r = await grandfatherExisting();
+      setMsg(`Checked ${r.checked} people: gave access to ${r.given}, ${r.skipped} already had it.`);
       onDone();
     } catch (e) { setMsg(`Could not run: ${e.message}`); }
     setBusy(false);
@@ -190,9 +188,8 @@ function Existing({ onDone }) {
   return (
     <section className="block">
       <h2>Existing users keep access</h2>
-      <p className="muted">Gives access to every account made before the time below that doesn’t have it yet (wedding planner accounts get the planner plan). Safe to run more than once. Run it before switching on paid access, and once more straight after.</p>
+      <p className="muted">Gives access to everyone who is already in a couple’s planner, and the wedding-planner plan to every wedding-planner account, unless they already have it. Safe to run more than once. Run it before switching on paid access, and once more straight after.</p>
       <div className="row-btns">
-        <label className="fld"><span className="lbl">Accounts made before</span><input className="in" type="datetime-local" value={before} onChange={(e) => setBefore(e.target.value)} /></label>
         <button type="button" className="btn ghost" disabled={busy} onClick={run}>{busy ? 'Working…' : 'Give them access'}</button>
       </div>
       {msg && <p className="note">{msg}</p>}

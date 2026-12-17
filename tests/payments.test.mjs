@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import worker from '../payments/src/index.js';
 
 const AUTH = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com';
@@ -22,10 +23,9 @@ const stripe = createServer((req, res) => {
 }).listen(4999);
 
 const env = {
-  EMULATOR: 'true', FIRESTORE_URL: FS, AUTH_URL: AUTH, STRIPE_API: 'http://127.0.0.1:4999',
+  BOT_EMAIL: 'bot@x.com', BOT_PASSWORD: 'botpass123', FIRESTORE_URL: FS, AUTH_URL: AUTH, STRIPE_API: 'http://127.0.0.1:4999',
   FIREBASE_PROJECT_ID: P, FIREBASE_API_KEY: 'fake', APP_URL: 'https://redjam-planner.web.app',
   STRIPE_PRICE_COUPLE: 'price_couple', STRIPE_PRICE_PLANNER: 'price_planner', STRIPE_SECRET_KEY: 'sk_test', STRIPE_WEBHOOK_SECRET: 'whsec_test',
-  STUDIO_EMAILS: 'hello@redjamproduction.com',
 };
 const owner = { authorization: 'Bearer owner', 'content-type': 'application/json' };
 const plain = { 'content-type': 'application/json' };
@@ -44,15 +44,11 @@ const test = async (name, fn) => { try { await fn(); passed++; console.log(`  ok
 
 await fetch(`${FS}/emulator/v1/projects/${P}/databases/(default)/documents`, { method: 'DELETE' });
 await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${P}/accounts`, { method: 'DELETE' });
-const old = await signUp('old@x.com');
-const oldPro = await signUp('oldpro@x.com');
-await fetch(`${FS}/v1/projects/${P}/databases/(default)/documents/users/${oldPro.localId}`, { method: 'PATCH', headers: owner, body: JSON.stringify({ fields: { role: { stringValue: 'planner' } } }) });
-await new Promise((r) => setTimeout(r, 20));
-const cutoff = new Date().toISOString();
-await new Promise((r) => setTimeout(r, 20));
 const nina = await signUp('nina@x.com');
-const studio = await signUp('hello@redjamproduction.com');
-await fetch(`${AUTH}/v1/projects/${P}/accounts:update`, { method: 'POST', headers: owner, body: JSON.stringify({ localId: studio.localId, emailVerified: true }) });
+// The payment service signs in as its own account, whose uid is in the rules,
+// so these tests go through the real security rules.
+const BOT = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').match(/request\.auth\.uid == '([^']+)'/)[1];
+await fetch(`${AUTH}/v1/accounts:signUp`, { method: 'POST', headers: owner, body: JSON.stringify({ localId: BOT, email: 'bot@x.com', password: 'botpass123' }) });
 
 await test('checkout needs a signed-in person', async () => {
   assert.equal((await call('/checkout', { body: { plan: 'couple' } })).status, 401);
@@ -105,17 +101,6 @@ await test('planner subscription: on when paid, off when cancelled', async () =>
   assert.equal((await access(u.localId)).active.booleanValue, true);
   await hook({ id: 'evt_6', type: 'customer.subscription.deleted', data: { object: { id: 'sub_1', status: 'canceled' } } });
   assert.equal((await access(u.localId)).active.booleanValue, false);
-});
-await test('grandfather: studio only, accounts made before the cutoff, planners get planner', async () => {
-  assert.equal((await call('/grandfather', { token: old.idToken, body: {} })).status, 403);
-  const tok = (await (await fetch(`${AUTH}/v1/accounts:signInWithPassword?key=fake`, { method: 'POST', headers: plain, body: JSON.stringify({ email: 'hello@redjamproduction.com', password: 'secret123', returnSecureToken: true }) })).json()).idToken;
-  const r = await call('/grandfather', { token: tok, body: { before: cutoff } });
-  assert.deepEqual(await r.json(), { checked: 2, given: 2, skipped: 0 });
-  assert.equal((await access(old.localId)).plan.stringValue, 'couple');
-  assert.equal((await access(oldPro.localId)).plan.stringValue, 'planner');
-  assert.equal(await access(studio.localId), null);
-  const r2 = await call('/grandfather', { token: tok, body: { before: cutoff } });
-  assert.deepEqual(await r2.json(), { checked: 2, given: 0, skipped: 2 });
 });
 stripe.close();
 console.log(`${passed} payment tests passed`);

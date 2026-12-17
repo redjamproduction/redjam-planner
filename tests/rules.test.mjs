@@ -255,7 +255,7 @@ await test('planner whose plan ended cannot set up new couples or invite links',
   await assertFails(setDoc(doc(as('pro'), 'planners/d1'), draft('pro')));
   await assertFails(setDoc(doc(as('pro'), 'proInvites/NEW1'), { proUid: 'pro', name: 'Pat', business: '' }));
 });
-await test('studio manages links and access; purchases are server-only', async () => {
+await test('studio manages links and access; purchases are written only by the payment service', async () => {
   const db = studio();
   await assertSucceeds(setDoc(doc(db, 'accessInvites/S1'), { plan: 'couple', label: 'T', maxUses: 1, uses: 0, active: true, expiresAt: null }));
   await assertSucceeds(getDocs(collection(db, 'accessInvites')));
@@ -264,8 +264,22 @@ await test('studio manages links and access; purchases are server-only', async (
   await assertSucceeds(getDocs(collection(db, 'access')));
   await assertSucceeds(getDocs(collection(db, 'purchases')));
   await assertFails(setDoc(doc(db, 'purchases/x'), { a: 1 }));
+  await assertFails(setDoc(doc(as('zoe'), 'purchases/y'), { a: 1 }));
   await assertFails(getDocs(collection(as('zoe'), 'purchases')));
   await assertSucceeds(ownPlanner(db, 'p8', 'studio'));
+});
+const BOT = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').match(/request\.auth\.uid == '([^']+)'/)[1];
+await test('payment service account: writes access and purchases, nothing else', async () => {
+  await seedBasics();
+  const db = as(BOT);
+  await assertSucceeds(setDoc(doc(db, 'access/zoe'), { active: true, plan: 'couple', source: 'purchase' }));
+  await assertSucceeds(updateDoc(doc(db, 'access/zoe'), { active: false }));
+  await assertSucceeds(getDocs(query(collection(db, 'access'), where('paymentIntent', '==', 'pi_1'))));
+  await assertSucceeds(setDoc(doc(db, 'purchases/cs_1'), { uid: 'zoe' }));
+  await assertFails(getDoc(doc(db, 'planners/p1')));
+  await assertFails(updateDoc(doc(db, 'planners/p1'), { nameA: 'x' }));
+  await assertFails(setDoc(doc(db, 'accessInvites/X'), { plan: 'couple', uses: 0, maxUses: 9, active: true }));
+  await assertFails(setDoc(doc(db, 'planners/p9'), couple(BOT)));
 });
 await test('anyone can read a link by its code (to show what it gives)', async () => {
   await accessLink();

@@ -13,10 +13,10 @@ APP_URL = "https://redjam-planner.web.app"
 # These are the TEST (sandbox) prices; swap for the live ones when going live.
 STRIPE_PRICE_COUPLE = "price_1UnZz76bwcdM619LJcFfJQB1"
 STRIPE_PRICE_PLANNER = "price_1UnZzY6bwcdM619L80tjlW05"
-# Must match STUDIO_EMAILS in src/firebase-config.js and isAdmin() in firestore.rules.
-STUDIO_EMAILS = "hello@redjamproduction.com"
+# The payment service's own Firebase sign-in (its uid is in firestore.rules, isPaymentsBot()).
+BOT_EMAIL = "payments-service@redjam-planner.firebaseapp.com"
 
 # Secrets (set once with: npx wrangler secret put NAME)
 #   STRIPE_SECRET_KEY      Stripe → Developers → API keys → Secret key
 #   STRIPE_WEBHOOK_SECRET  Stripe → Developers → Webhooks → your endpoint → Signing secret
-#   GOOGLE_SERVICE_ACCOUNT Firebase → Project settings → Service accounts → Generate new private key (whole JSON)
+#   BOT_PASSWORD           the payment service account's password (random; made once, never shown)

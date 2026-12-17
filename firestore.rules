@@ -43,6 +43,11 @@ service cloud.firestore {
     function hasAccess() {
       return isAdmin() || (signedIn() && exists(accessDoc()) && get(accessDoc()).data.active == true);
     }
+    // The payment service (payments/, a Cloudflare Worker) signs in as its own
+    // Firebase account to record purchases and switch access on or off.
+    function isPaymentsBot() {
+      return signedIn() && request.auth.uid == 'PAYMENTS_BOT_UID';
+    }
     function hasPlannerAccess() {
       return isAdmin() || (hasAccess() && get(accessDoc()).data.plan == 'planner');
     }
@@ -203,12 +208,12 @@ service cloud.firestore {
           && getAfter(inviteRef(d.code)).data.uses == get(inviteRef(d.code)).data.uses + 1
           && existsAfter(usedRef(d.code));
       }
-      allow get: if (signedIn() && request.auth.uid == uid) || isAdmin();
-      allow list: if isAdmin();
-      allow create: if isAdmin() || redeeming();
+      allow get: if (signedIn() && request.auth.uid == uid) || isAdmin() || isPaymentsBot();
+      allow list: if isAdmin() || isPaymentsBot();
+      allow create: if isAdmin() || isPaymentsBot() || redeeming();
       // Someone whose access ended, or a couple moving up to a planner plan,
       // can use a new link. Nobody can switch their own access back on otherwise.
-      allow update: if isAdmin()
+      allow update: if isAdmin() || isPaymentsBot()
         || (redeeming() && (resource.data.active != true
               || (resource.data.plan != 'planner' && request.resource.data.plan == 'planner')));
       allow delete: if isAdmin();
@@ -238,10 +243,10 @@ service cloud.firestore {
       }
     }
 
-    // Payments the Stripe function recorded (for the studio). Server-only writes.
+    // Payments the payment service recorded (for the studio).
     match /purchases/{id} {
-      allow read: if isAdmin();
-      allow write: if false;
+      allow read: if isAdmin() || isPaymentsBot();
+      allow write: if isPaymentsBot();
     }
   }
 }
