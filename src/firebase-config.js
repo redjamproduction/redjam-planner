@@ -10,3 +10,7 @@ export const firebaseConfig = {
 
 // Emails that see the Studio view (every couple's planner). Must match firestore.rules.
 export const STUDIO_EMAILS = ['hello@redjamproduction.com'];
+
+// The payment service (Cloudflare Worker in payments/). Its address is shown
+// after `npx wrangler deploy`, e.g. https://redjam-planner-payments.<you>.workers.dev
+export const PAYMENTS_URL = '';

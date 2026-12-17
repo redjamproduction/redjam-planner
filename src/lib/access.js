@@ -5,8 +5,20 @@
 import {
   collection, doc, getDoc, getDocs, increment, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch,
 } from 'firebase/firestore';
-import { httpsCallable } from 'firebase/functions';
-import { auth, db, functions } from './firebase.js';
+import { auth, db } from './firebase.js';
+import { PAYMENTS_URL } from '../firebase-config.js';
+
+// Calls the payment service as the signed-in person.
+async function pay(path, body) {
+  if (!PAYMENTS_URL) throw Object.assign(new Error('Buying is not set up yet. Please try again soon.'), { expose: true });
+  const token = await auth.currentUser.getIdToken();
+  const r = await fetch(`${PAYMENTS_URL.replace(/\/+$/, '')}${path}`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body || {}),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Please try again.'), { expose: !!data.error });
+  return data;
+}
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => CODE_CHARS[n % CODE_CHARS.length]).join('');
@@ -56,11 +68,11 @@ export async function redeemAccessInvite(rawCode) {
 // Opens Stripe's checkout page. Comes back to #/welcome when paid.
 export async function startCheckout(plan) {
   try {
-    const { data } = await httpsCallable(functions, 'createCheckout')({ plan });
+    const data = await pay('/checkout', { plan });
     if (data?.url) window.location.assign(data.url);
     return data;
   } catch (e) {
-    throw new Error(e?.code === 'functions/failed-precondition' ? e.message : 'Checkout could not open just now. Please try again in a minute.');
+    throw new Error(e?.expose ? e.message : 'Checkout could not open just now. Please try again in a minute.');
   }
 }
 
@@ -90,8 +102,7 @@ export async function listAccess() {
 export const setAccessActive = (uid, active) => updateDoc(doc(db, 'access', uid), { active, changedAt: serverTimestamp() });
 export const setAccessPlan = (uid, plan) => updateDoc(doc(db, 'access', uid), { plan, changedAt: serverTimestamp() });
 export async function grandfatherExisting(beforeIso) {
-  const { data } = await httpsCallable(functions, 'grandfather', { timeout: 300000 })({ before: beforeIso });
-  return data;
+  return pay('/grandfather', { before: beforeIso });
 }
 export async function listPurchases() {
   const s = await getDocs(query(collection(db, 'purchases'), orderBy('at', 'desc')));

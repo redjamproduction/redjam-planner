@@ -1,0 +1,21 @@
+# The planner's payment service: a free Cloudflare Worker, so Firebase can
+# stay on the free Spark plan. Deploy from this folder: npx wrangler deploy
+name = "redjam-planner-payments"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "redjam-planner"
+# The public web API key from src/firebase-config.js (not secret; used to check who is signed in).
+FIREBASE_API_KEY = "AIzaSyBJx0Ug_gCa34AQkPy77O31AZ_O7UDHZmI"
+APP_URL = "https://redjam-planner.web.app"
+# Stripe price IDs (not secret). Couple = one-off price, planner = yearly price.
+STRIPE_PRICE_COUPLE = "price_REPLACE_ME"
+STRIPE_PRICE_PLANNER = "price_REPLACE_ME"
+# Must match STUDIO_EMAILS in src/firebase-config.js and isAdmin() in firestore.rules.
+STUDIO_EMAILS = "hello@redjamproduction.com"
+
+# Secrets (set once with: npx wrangler secret put NAME)
+#   STRIPE_SECRET_KEY      Stripe → Developers → API keys → Secret key
+#   STRIPE_WEBHOOK_SECRET  Stripe → Developers → Webhooks → your endpoint → Signing secret
+#   GOOGLE_SERVICE_ACCOUNT Firebase → Project settings → Service accounts → Generate new private key (whole JSON)

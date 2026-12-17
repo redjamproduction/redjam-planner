@@ -2,5 +2,3 @@ node_modules
 dist
 .firebase
 *.log
-functions/.env
-functions/.secret.local

@@ -11,8 +11,8 @@
     "deploy": "vite build && firebase deploy --only hosting,firestore",
     "test": "node tests/live-link.test.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-redjam \"node tests/rules.test.mjs\"",
-    "deploy:functions": "firebase deploy --only functions",
-    "test:functions": "node functions/test.mjs"
+    "test:payments": "firebase emulators:exec --only auth,firestore --project demo-redjam \"node tests/payments.test.mjs && node payments/test.mjs\"",
+    "deploy:payments": "cd payments && npx wrangler deploy"
   },
   "dependencies": {
     "fflate": "^0.8.4",
