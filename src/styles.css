@@ -832,3 +832,5 @@ table.grid td.col-text .in { min-width: 7rem; }
 .seg a + a { border-left: 1px solid var(--line); }
 .seg a.on { background: var(--ink); color: var(--bg); }
 .studio-access .block { margin-bottom: 1.5rem; }
+.plans.single { max-width: 26rem; grid-template-columns: 1fr; }
+@media (max-width: 520px) { .sales-top .topbar-right > a.link-btn:first-child { display: none; } }

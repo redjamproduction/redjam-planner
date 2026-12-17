@@ -38,7 +38,7 @@ Firestore's offline cache means the planner opens instantly and keeps working wi
 Cloud Storage now needs the paid Blaze plan, so photos are stored as small Firestore documents instead.
 
 ## Paid access, free-access links and the sales page
-- Signed-out visitors see the **sales page** (`src/pages/Sales.jsx`; words and prices in `src/sales-config.js`).
+- Signed-out visitors see the **sales pages**: couples at `#/`, wedding planners at `#/planners` (`src/pages/Sales.jsx`; words and prices in `src/sales-config.js`).
 - Starting a planner, or a wedding-planner account, needs an **access record** (`access/{uid}`):
   bought through Stripe, given by a **free-access link** (`#/access/CODE`), or given to **existing users**.
   Opening, editing, joining a partner, claiming a planner a wedding planner set up, and accepting a
@@ -52,7 +52,7 @@ Cloud Storage now needs the paid Blaze plan, so photos are stored as small Fires
 ### Stripe + Blaze setup (one time)
 1. Firebase console → ⚙ → Usage and billing → **Modify plan → Blaze**. Then **Budgets & alerts** → a $5 budget.
 2. In Stripe (test mode first): **Product catalog → Add product** twice: "Planner for couples" ($79, **one-off** price)
-   and "Planner for wedding planners" ($299, **one-off** price). Copy each **price ID** (`price_…`).
+   and "Planner for wedding planners" ($249, **yearly recurring** price). Copy each **price ID** (`price_…`).
 3. Copy `functions/.env.example` to `functions/.env` and paste the two price IDs.
 4. Stripe → Developers → API keys: copy the **secret key**. On the Mac, in the project folder:
    `npx firebase-tools functions:secrets:set STRIPE_SECRET_KEY` and paste it.

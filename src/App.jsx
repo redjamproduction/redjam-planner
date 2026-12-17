@@ -77,7 +77,7 @@ export default function App() {
   if (route[0] === 'signup' && (route[1] === 'couple' || route[1] === 'planner')) localStorage.setItem('buyPlan', route[1]);
   if (user === undefined) return <div className="center-page"><Logo /></div>;
   if (!user) {
-    if (!SIGN_IN_ROUTES.includes(route[0])) return <Sales />;
+    if (!SIGN_IN_ROUTES.includes(route[0])) return <Sales audience={route[0] === 'planners' ? 'planner' : 'couple'} />;
     const invited = ['pro', 'join', 'access'].includes(route[0]) ? route[0] : '';
     return <AuthPage invited={invited} code={route[1] || ''} startMode={route[0] === 'signup' ? 'signup' : ''} plan={route[0] === 'signup' ? route[1] : ''} />;
   }
