@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import {
-  accessLink, createAccessInvite, findAccessByEmail, grandfatherExisting, listAccess, listAccessInvites, listPurchases, listRedeemed,
+  accessLink, createAccessInvite, findAccessByEmail, grandfatherExisting, listAccess, lockSetupPlanners, listAccessInvites, listPurchases, listRedeemed,
   setAccessActive, setAccessPlan, setInviteActive,
 } from '../lib/access.js';
 
@@ -33,6 +33,7 @@ export default function StudioAccess() {
       <People people={people} reload={load} more={() => more(listAccess, people, setPeople)} />
       <Purchases buys={buys} more={() => more(listPurchases, buys, setBuys)} />
       <Existing onDone={load} />
+      <LockSetup />
     </div>
   );
 }
@@ -197,6 +198,29 @@ function Existing({ onDone }) {
       <p className="muted">Gives access to everyone who is already in a couple’s planner, and the wedding-planner plan to every wedding-planner account, unless they already have it. Safe to run more than once. Run it before switching on paid access, and once more straight after.</p>
       <div className="row-btns">
         <button type="button" className="btn ghost" disabled={busy} onClick={run}>{busy ? 'Working…' : 'Give them access'}</button>
+      </div>
+      {msg && <p className="note">{msg}</p>}
+    </section>
+  );
+}
+
+function LockSetup() {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const run = async () => {
+    setBusy(true); setMsg('');
+    try {
+      const r = await lockSetupPlanners();
+      setMsg(`Checked ${r.checked} planners: locked in the wedding planner on ${r.locked}.`);
+    } catch (e) { setMsg(`Could not run: ${e.message}`); }
+    setBusy(false);
+  };
+  return (
+    <section className="block">
+      <h2>Lock in planners for couples they set up</h2>
+      <p className="muted">Couples can’t remove a wedding planner who set their planner up for them. New ones are locked in automatically; this marks the ones set up before that. Safe to run more than once.</p>
+      <div className="row-btns">
+        <button type="button" className="btn ghost" disabled={busy} onClick={run}>{busy ? 'Working…' : 'Lock them in'}</button>
       </div>
       {msg && <p className="note">{msg}</p>}
     </section>

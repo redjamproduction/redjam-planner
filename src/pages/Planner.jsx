@@ -699,14 +699,21 @@ function Settings({ planner, pid, updateMeta, user, isPro }) {
         {!planner.draft && <p className="muted small">People with access: {(planner.memberEmails || []).filter(Boolean).join(', ')}</p>}
       </Block>
       {pros.length > 0 && (
-        <Block title={pros.length > 1 ? 'Your wedding planners' : 'Your wedding planner'} hint="They can see and help with everything in this planner. Removing them stops their access straight away.">
+        <Block
+          title={pros.length > 1 ? 'Your wedding planners' : 'Your wedding planner'}
+          hint={pros.some((p) => p.uid !== planner.setupBy)
+            ? 'They can see and help with everything in this planner. Removing them stops their access straight away.'
+            : 'They can see and help with everything in this planner.'}
+        >
           <ul className="pro-list">
             {pros.map((p) => (
               <li key={p.uid}>
                 <span>{p.name || 'Wedding planner'}{p.business ? <span className="muted"> · {p.business}</span> : null}{p.uid === user.uid ? <span className="muted"> (you)</span> : null}</span>
                 {p.uid === user.uid
                   ? !planner.draft && <ConfirmBtn label="Stop seeing this couple" confirm="Remove yourself from this couple?" yes="Yes, remove me" onConfirm={() => removePro(p.uid)} />
-                  : !isPro && <ConfirmBtn label="Remove" confirm={`Remove ${p.name || 'this planner'}’s access?`} yes="Yes, remove" onConfirm={() => removePro(p.uid)} />}
+                  : p.uid === planner.setupBy
+                    ? <span className="muted small">Set up your planner</span>
+                    : !isPro && <ConfirmBtn label="Remove" confirm={`Remove ${p.name || 'this planner'}’s access?`} yes="Yes, remove" onConfirm={() => removePro(p.uid)} />}
               </li>
             ))}
           </ul>

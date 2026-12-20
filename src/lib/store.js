@@ -219,7 +219,8 @@ export async function linkPro(pid, invite) {
   });
 }
 
-// A couple removes a planner, or a planner removes themselves.
+// A couple removes a planner they invited, or a planner removes themselves.
+// (The planner who set the couple up, planner.setupBy, can't be removed by the couple.)
 export async function unlinkPro(pid, proUid) {
   await updateDoc(doc(db, 'planners', pid), { proUids: arrayRemove(proUid), [`pros.${proUid}`]: deleteField() });
 }
@@ -231,7 +232,7 @@ export async function createDraftPlanner({ nameA, nameB, weddingDate, location }
   const code = newCode();
   await setDoc(ref, {
     ownerUid: '', members: [], memberEmails: [], draft: true,
-    proUids: [u.uid], pros: { [u.uid]: { name: profile?.name || '', business: profile?.business || '' } },
+    proUids: [u.uid], setupBy: u.uid, pros: { [u.uid]: { name: profile?.name || '', business: profile?.business || '' } },
     nameA, nameB, weddingDate: weddingDate || '', location: location || '',
     dateSetAt: weddingDate ? new Date().toISOString().slice(0, 10) : '',
     joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {}, photos: {}, photosMoved: true,

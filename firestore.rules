@@ -9,7 +9,9 @@ rules_version = '2';
 // them: their uid is in that couple's proUids list. A planner gets on that list
 // only when (a) the couple accepts the planner's invite link, or (b) the
 // planner set the couple's planner up as a draft and the couple claimed it.
-// Couples can remove a planner at any time.
+// Couples can remove a planner they invited themselves at any time. A planner
+// who set the couple's planner up (setupBy) paid for it, so the couple cannot
+// remove them; only the studio can, and the planner can still leave.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -72,6 +74,13 @@ service cloud.firestore {
       function oldPros() { return resource.data.get('proUids', []); }
       function newPros() { return request.resource.data.get('proUids', []); }
       function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+      // The wedding planner who set this planner up for the couple ('' if the
+      // couple started it themselves). The couple cannot remove them.
+      function setupBy() { return resource.data.get('setupBy', ''); }
+      function keepsSetupPro() {
+        return request.resource.data.get('setupBy', '') == setupBy()
+          && (!(setupBy() in oldPros()) || setupBy() in newPros());
+      }
 
       allow get: if isMember() || isPro() || isAdmin();
       // Couples list their own planners (members array-contains uid);
@@ -86,6 +95,7 @@ service cloud.firestore {
           && request.resource.data.members == [request.auth.uid]
           && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.get('proUids', []).size() == 0
+          && request.resource.data.get('setupBy', '') == ''
           && request.resource.data.get('draft', false) == false)
         ||
         // A wedding planner sets one up for a couple, to be claimed later.
@@ -94,13 +104,16 @@ service cloud.firestore {
           && request.resource.data.memberEmails.size() == 0
           && request.resource.data.ownerUid == ''
           && request.resource.data.draft == true
-          && request.resource.data.proUids == [request.auth.uid])
+          && request.resource.data.proUids == [request.auth.uid]
+          && request.resource.data.setupBy == request.auth.uid)
       );
 
       allow update: if
         // Members and the studio can edit everything except ownership.
         // They can remove linked planners but not add them (that needs an invite).
+        // Couples cannot remove the planner who set them up; the studio can.
         ((isMember() || isAdmin())
+          && (isAdmin() || keepsSetupPro())
           && request.resource.data.ownerUid == resource.data.ownerUid
           && request.resource.data.get('draft', false) == resource.data.get('draft', false)
           && request.resource.data.members.size() <= 4
@@ -110,7 +123,7 @@ service cloud.firestore {
         // A linked wedding planner can edit the couple's plans, but not who has
         // access. They can take themselves off the list.
         (isPro()
-          && !changed().hasAny(['members', 'memberEmails', 'ownerUid', 'draft', 'joinCode', 'lastJoinCode', 'lastProCode'])
+          && !changed().hasAny(['members', 'memberEmails', 'ownerUid', 'draft', 'joinCode', 'lastJoinCode', 'lastProCode', 'setupBy'])
           && (newPros() == oldPros() || newPros() == oldPros().removeAll([request.auth.uid])))
         ||
         // A partner joining with an invite code may only add themselves.
