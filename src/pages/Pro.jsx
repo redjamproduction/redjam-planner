@@ -70,13 +70,13 @@ export default function Pro({ user, profile, setProfile, isStudio, access, note 
         {canGrow && <section className="block pro-actions">
           <div>
             <h2>Invite a couple</h2>
-            <p className="muted">Send couples your link. When they open it, they can share their planner with you. They can remove you whenever they like.</p>
+            <p className="muted">Send couples your link. Couples new to the planner start free and you stay on as their planner. Couples who already have one can share it with you.</p>
             <button type="button" className="btn ghost" onClick={copyInvite}>{copied ? 'Link copied' : 'Copy my invite link'}</button>
             {profile.inviteCode && <p className="muted small pro-link">{inviteLink(profile.inviteCode, 'pro')}</p>}
           </div>
           <div>
             <h2>Set up a planner for a couple</h2>
-            <p className="muted">Fill in the basics and get started for them. Then send them their invite link to take it over.</p>
+            <p className="muted">Fill in the basics and get started for them. Then send them their invite link to take it over. You stay on as their planner: they can’t remove you.</p>
             {!adding ? <button type="button" className="btn ghost" onClick={() => setAdding(true)}>New couple</button> : (
               <form onSubmit={create} className="form-grid">
                 <label className="fld"><span className="lbl">First name</span><input className="in" required {...f('nameA')} /></label>

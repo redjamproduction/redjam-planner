@@ -129,12 +129,19 @@ export async function findPlannersByEmail(email) {
   return asRows(await getDocs(query(collection(db, 'planners'), where('memberEmails', 'array-contains-any', [...new Set([email.trim(), email.trim().toLowerCase()])]), limit(STUDIO_PAGE))));
 }
 
-export async function createPlanner({ nameA, nameB, weddingDate, location }) {
+// freeFrom: a wedding planner's invite (#/pro/CODE). Couples who come in
+// through it start free; that planner is linked from the start and stays on
+// (setupBy), because the planner pays for it.
+export async function createPlanner({ nameA, nameB, weddingDate, location }, freeFrom = null) {
   const u = auth.currentUser;
   const ref = doc(collection(db, 'planners'));
   const code = newCode();
   await setDoc(ref, {
     ownerUid: u.uid, members: [u.uid], memberEmails: [u.email || ''],
+    ...(freeFrom ? {
+      proUids: [freeFrom.proUid], setupBy: freeFrom.proUid, lastProCode: freeFrom.code,
+      pros: { [freeFrom.proUid]: { name: freeFrom.name || '', business: freeFrom.business || '' } },
+    } : {}),
     nameA, nameB, weddingDate: weddingDate || '', location: location || '',
     dateSetAt: weddingDate ? new Date().toISOString().slice(0, 10) : '',
     joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {}, photos: {}, photosMoved: true,
@@ -219,7 +226,8 @@ export async function linkPro(pid, invite) {
   });
 }
 
-// A couple removes a planner, or a planner removes themselves.
+// A couple removes a planner they invited, or a planner removes themselves.
+// (The planner who set the couple up, planner.setupBy, can't be removed by the couple.)
 export async function unlinkPro(pid, proUid) {
   await updateDoc(doc(db, 'planners', pid), { proUids: arrayRemove(proUid), [`pros.${proUid}`]: deleteField() });
 }
@@ -231,7 +239,7 @@ export async function createDraftPlanner({ nameA, nameB, weddingDate, location }
   const code = newCode();
   await setDoc(ref, {
     ownerUid: '', members: [], memberEmails: [], draft: true,
-    proUids: [u.uid], pros: { [u.uid]: { name: profile?.name || '', business: profile?.business || '' } },
+    proUids: [u.uid], setupBy: u.uid, pros: { [u.uid]: { name: profile?.name || '', business: profile?.business || '' } },
     nameA, nameB, weddingDate: weddingDate || '', location: location || '',
     dateSetAt: weddingDate ? new Date().toISOString().slice(0, 10) : '',
     joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {}, photos: {}, photosMoved: true,

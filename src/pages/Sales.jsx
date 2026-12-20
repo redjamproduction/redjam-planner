@@ -30,8 +30,8 @@ const PAGES = {
     cta: 'Start your planner account',
     features: [
       ['My couples', 'Every couple you work with at a glance: wedding date, progress, guest count and their latest changes.'],
-      ['Set up for them', 'Start a couple’s planner yourself, fill in what you know, then send them a link to take it over.'],
-      ['Your invite link', 'Couples open your link and choose to share their planner with you. They can remove you whenever they like.'],
+      ['Set up for them', 'Start a couple’s planner yourself, fill in what you know, then send them a link to take it over. You stay on as their planner.'],
+      ['Your invite link', 'Couples open your link and start their planner free, already shared with you.'],
       ['Work in their plans', 'Budgets, guest lists, seating, timelines and vendor research, edited together and synced live.'],
       ['Couples join free', 'Couples you invite don’t need to buy anything, which makes saying yes easy.'],
       ['Made by Rezia & Jamal', 'Built by a wedding photo and film studio that has worked alongside planners for years.'],

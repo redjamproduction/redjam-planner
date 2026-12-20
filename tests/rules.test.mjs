@@ -141,7 +141,7 @@ await test('only planner accounts create planner invite links, for themselves', 
 });
 
 console.log('Planner sets up a couple');
-const draft = (uid) => ({ ownerUid: '', members: [], memberEmails: [], draft: true, proUids: [uid], pros: { [uid]: { name: 'Pat' } }, nameA: 'C', nameB: 'D', joinCode: 'DRAFT1', data: {} });
+const draft = (uid) => ({ ownerUid: '', members: [], memberEmails: [], draft: true, proUids: [uid], setupBy: uid, pros: { [uid]: { name: 'Pat' } }, nameA: 'C', nameB: 'D', joinCode: 'DRAFT1', data: {} });
 await test('planner creates a draft and its invite; couple accounts cannot', async () => {
   await seedBasics();
   await assertSucceeds(setDoc(doc(as('pro'), 'planners/d1'), draft('pro')));
@@ -159,8 +159,59 @@ await test('couple claims draft, partner joins, planner keeps access but no owne
   await assertSucceeds(updateDoc(doc(as('dave'), 'planners/d1'), { members: arrayUnion('dave'), memberEmails: arrayUnion('d'), lastJoinCode: 'DRAFT1' }));
   await assertSucceeds(getDoc(doc(as('pro'), 'planners/d1')));
   await assertFails(deleteDoc(doc(as('pro'), 'planners/d1')));
-  await assertSucceeds(updateDoc(doc(as('carol'), 'planners/d1'), { proUids: arrayRemove('pro') }));
+  // The couple cannot remove the planner who set them up; that planner can leave.
+  await assertFails(updateDoc(doc(as('carol'), 'planners/d1'), { proUids: arrayRemove('pro') }));
+  await assertSucceeds(updateDoc(doc(as('pro'), 'planners/d1'), { proUids: arrayRemove('pro'), 'pros.pro': deleteField() }));
   await assertFails(getDoc(doc(as('pro'), 'planners/d1')));
+});
+await test('a draft must name its planner as setupBy', async () => {
+  await seedBasics();
+  const { setupBy, ...noSetup } = draft('pro');
+  await assertFails(setDoc(doc(as('pro'), 'planners/d1'), noSetup));
+  await assertFails(setDoc(doc(as('pro'), 'planners/d1'), { ...draft('pro'), setupBy: 'pro2' }));
+  await assertFails(setDoc(doc(as('alice'), 'planners/p8'), couple('alice', { setupBy: 'pro' })));
+});
+await test('set-up planner is locked in: couple cannot remove or unlock; other planners still removable', async () => {
+  await seedBasics();
+  await seed(async (db) => {
+    await setDoc(doc(db, 'planners/d1'), { ...draft('pro'), ownerUid: 'carol', members: ['carol'], memberEmails: ['c'], draft: false, proUids: ['pro', 'pro2'], pros: { pro: { name: 'Pat' }, pro2: { name: 'Q' } } });
+  });
+  const carol = as('carol');
+  await assertFails(updateDoc(doc(carol, 'planners/d1'), { proUids: arrayRemove('pro'), 'pros.pro': deleteField() }));
+  await assertFails(updateDoc(doc(carol, 'planners/d1'), { setupBy: '' }));
+  await assertFails(updateDoc(doc(carol, 'planners/d1'), { setupBy: deleteField() }));
+  await assertFails(updateDoc(doc(carol, 'planners/d1'), { setupBy: 'pro2', proUids: arrayRemove('pro') }));
+  await assertFails(updateDoc(doc(as('pro2'), 'planners/d1'), { setupBy: 'pro2' }));
+  await assertSucceeds(updateDoc(doc(carol, 'planners/d1'), { 'data.budget.total': 9 }));
+  await assertSucceeds(updateDoc(doc(carol, 'planners/d1'), { proUids: arrayRemove('pro2'), 'pros.pro2': deleteField() }));
+  // The studio can still remove them if something goes wrong.
+  await assertSucceeds(updateDoc(doc(studio(), 'planners/d1'), { proUids: arrayRemove('pro'), 'pros.pro': deleteField() }));
+});
+await test('studio can mark older set-up planners (backfill)', async () => {
+  await seedBasics();
+  await seed((db) => setDoc(doc(db, 'planners/p1'), couple('alice', { proUids: ['pro'], pros: { pro: { name: 'Pat' } } })));
+  await assertFails(updateDoc(doc(as('alice'), 'planners/p1'), { setupBy: 'pro' }));
+  await assertFails(updateDoc(doc(as('pro'), 'planners/p1'), { setupBy: 'pro' }));
+  await assertSucceeds(updateDoc(doc(studio(), 'planners/p1'), { setupBy: 'pro' }));
+  await assertFails(updateDoc(doc(as('alice'), 'planners/p1'), { proUids: arrayRemove('pro') }));
+});
+await test('couple starts free from a planner invite link; that planner is locked in', async () => {
+  await seedBasics();
+  const free = (uid, extra = {}) => couple(uid, { proUids: ['pro'], setupBy: 'pro', lastProCode: 'PRO1', pros: { pro: { name: 'Pat' } }, ...extra });
+  // No access of their own, and still allowed.
+  await assertSucceeds(setDoc(doc(as('nina'), 'planners/f1'), free('nina')));
+  await assertFails(updateDoc(doc(as('nina'), 'planners/f1'), { proUids: arrayRemove('pro'), 'pros.pro': deleteField() }));
+  await assertSucceeds(updateDoc(doc(as('nina'), 'planners/f1'), { 'data.budget.total': 3 }));
+  await assertSucceeds(getDoc(doc(as('pro'), 'planners/f1')));
+  // Must link exactly the inviting planner, locked in.
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { setupBy: '' })));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { proUids: ['pro2'], setupBy: 'pro2' })));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { proUids: ['pro', 'pro2'] })));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { lastProCode: 'NOPE' })));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { members: ['nina', 'x'] })));
+  // Not when the planner's own plan has ended.
+  await seed((db) => setDoc(doc(db, 'access/pro'), { active: false, plan: 'planner', source: 'existing' }));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f3'), free('nina')));
 });
 await test('partner-style join cannot sneak into an unclaimed draft', async () => {
   await seed(async (db) => { await setDoc(doc(db, 'planners/d1'), draft('pro')); await setDoc(doc(db, 'invites/DRAFT1'), { plannerId: 'd1' }); });

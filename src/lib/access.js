@@ -130,6 +130,28 @@ export async function grandfatherExisting() {
   }
   return { checked: people.size, given: fresh.length, skipped: people.size - fresh.length };
 }
+// Couples a wedding planner set up before planner.setupBy existed: mark that
+// planner as the one who set them up, so the couple can't remove them. A planner
+// was set up by a wedding planner when its invite code is a draft invite; the
+// planner who made it is the first on its list. Safe to run more than once.
+// Studio only (rules).
+export async function lockSetupPlanners() {
+  const all = await getDocs(collection(db, 'planners'));
+  const todo = [];
+  for (const d of all.docs) {
+    const p = d.data();
+    const first = (p.proUids || [])[0];
+    if (p.setupBy || !first || !p.joinCode) continue;
+    const inv = await getDoc(doc(db, 'invites', p.joinCode)).catch(() => null);
+    if (inv?.exists() && inv.data().draft === true && inv.data().plannerId === d.id) todo.push([d.id, first]);
+  }
+  for (let i = 0; i < todo.length; i += 400) {
+    const b = writeBatch(db);
+    todo.slice(i, i + 400).forEach(([pid, uid]) => b.update(doc(db, 'planners', pid), { setupBy: uid }));
+    await b.commit();
+  }
+  return { checked: all.size, locked: todo.length };
+}
 export async function listPurchases(after = null) {
   const s = await getDocs(query(collection(db, 'purchases'), orderBy('at', 'desc'), ...(after ? [startAfter(after)] : []), limit(ACCESS_PAGE)));
   return { rows: s.docs.map((d) => ({ id: d.id, ...d.data() })), next: s.docs.length === ACCESS_PAGE ? s.docs[s.docs.length - 1] : null };

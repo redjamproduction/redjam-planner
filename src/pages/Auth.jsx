@@ -80,7 +80,7 @@ export default function AuthPage({ invited = '', code = '', startMode = '', plan
             : invited === 'access' && gift && mode !== 'reset'
             ? `You’ve been given free access${giftPlanner ? ' as a wedding planner' : ''}. Create your account (or sign in) and you’re in.`
             : invited === 'pro' && mode !== 'reset'
-            ? 'Your wedding planner invited you. Create an account (or sign in), and you can share your planner with them.'
+            ? 'Your wedding planner invited you, so your planner is free. Create an account (or sign in) to start it, and it will be shared with them.'
             : isPro
               ? 'See and help with the planners of the couples you work with. Each couple chooses to share theirs with you.'
               : mode === 'signup' && !invited
