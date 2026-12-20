@@ -70,7 +70,7 @@ export default function Pro({ user, profile, setProfile, isStudio, access, note 
         {canGrow && <section className="block pro-actions">
           <div>
             <h2>Invite a couple</h2>
-            <p className="muted">Send couples your link. When they open it, they can share their planner with you.</p>
+            <p className="muted">Send couples your link. Couples new to the planner start free and you stay on as their planner. Couples who already have one can share it with you.</p>
             <button type="button" className="btn ghost" onClick={copyInvite}>{copied ? 'Link copied' : 'Copy my invite link'}</button>
             {profile.inviteCode && <p className="muted small pro-link">{inviteLink(profile.inviteCode, 'pro')}</p>}
           </div>

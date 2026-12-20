@@ -195,6 +195,24 @@ await test('studio can mark older set-up planners (backfill)', async () => {
   await assertSucceeds(updateDoc(doc(studio(), 'planners/p1'), { setupBy: 'pro' }));
   await assertFails(updateDoc(doc(as('alice'), 'planners/p1'), { proUids: arrayRemove('pro') }));
 });
+await test('couple starts free from a planner invite link; that planner is locked in', async () => {
+  await seedBasics();
+  const free = (uid, extra = {}) => couple(uid, { proUids: ['pro'], setupBy: 'pro', lastProCode: 'PRO1', pros: { pro: { name: 'Pat' } }, ...extra });
+  // No access of their own, and still allowed.
+  await assertSucceeds(setDoc(doc(as('nina'), 'planners/f1'), free('nina')));
+  await assertFails(updateDoc(doc(as('nina'), 'planners/f1'), { proUids: arrayRemove('pro'), 'pros.pro': deleteField() }));
+  await assertSucceeds(updateDoc(doc(as('nina'), 'planners/f1'), { 'data.budget.total': 3 }));
+  await assertSucceeds(getDoc(doc(as('pro'), 'planners/f1')));
+  // Must link exactly the inviting planner, locked in.
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { setupBy: '' })));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { proUids: ['pro2'], setupBy: 'pro2' })));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { proUids: ['pro', 'pro2'] })));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { lastProCode: 'NOPE' })));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f2'), free('nina', { members: ['nina', 'x'] })));
+  // Not when the planner's own plan has ended.
+  await seed((db) => setDoc(doc(db, 'access/pro'), { active: false, plan: 'planner', source: 'existing' }));
+  await assertFails(setDoc(doc(as('nina'), 'planners/f3'), free('nina')));
+});
 await test('partner-style join cannot sneak into an unclaimed draft', async () => {
   await seed(async (db) => { await setDoc(doc(db, 'planners/d1'), draft('pro')); await setDoc(doc(db, 'invites/DRAFT1'), { plannerId: 'd1' }); });
   await assertFails(updateDoc(doc(as('eve'), 'planners/d1'), { members: arrayUnion('eve'), memberEmails: arrayUnion('e'), lastJoinCode: 'DRAFT1' }));

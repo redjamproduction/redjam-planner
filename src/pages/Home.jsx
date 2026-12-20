@@ -9,7 +9,8 @@ import { BuyBox } from '../components/BuyBox.jsx';
 
 export default function Home({ user, joinCode, proCode, isStudio, access, note }) {
   // Starting a new planner needs access (paid, free link, or an existing user). Joining never does.
-  const canCreate = isStudio || isActive(access);
+  // Couples who come in through a wedding planner's invite link start free.
+  const ownAccess = isStudio || isActive(access);
   const [planners, setPlanners] = useState(null);
   const [mode, setMode] = useState(joinCode ? 'join' : 'create');
   const [form, setForm] = useState({ nameA: user.displayName?.split(' ')[0] || sessionStorage.getItem('firstName') || '', nameB: '', weddingDate: '', location: '' });
@@ -35,6 +36,8 @@ export default function Home({ user, joinCode, proCode, isStudio, access, note }
     }).catch((e) => { setErr(e.message); setPlanners([]); });
   }, [user.uid, joinCode, proCode, isStudio]);
 
+  const freeFrom = !ownAccess && proInvite ? proInvite : null;
+  const canCreate = ownAccess || !!freeFrom;
   const proName = proInvite ? (proInvite.business ? `${proInvite.name} (${proInvite.business})` : proInvite.name || 'your wedding planner') : '';
   const doneWithInvite = () => { sessionStorage.removeItem('proCode'); setProInvite(null); };
   const share = async (p) => {
@@ -45,10 +48,14 @@ export default function Home({ user, joinCode, proCode, isStudio, access, note }
   const create = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
     try {
-      const pid = await createPlanner(form);
-      if (proInvite) { await linkPro(pid, proInvite).catch(() => {}); doneWithInvite(); }
+      const pid = await createPlanner(form, freeFrom);
+      if (proInvite && !freeFrom) await linkPro(pid, proInvite).catch(() => {});
+      if (proInvite) doneWithInvite();
       go(`/p/${pid}`);
-    } catch (x) { setErr(x.message); setBusy(false); }
+    } catch (x) {
+      setErr(freeFrom ? `Could not start your planner from ${proName}’s invite. Their planner account may not be active right now: ask them about it, or choose a plan.` : x.message);
+      setBusy(false);
+    }
   };
   const join = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
@@ -74,7 +81,9 @@ export default function Home({ user, joinCode, proCode, isStudio, access, note }
               <section className="block pro-invite">
                 <p className="eyebrow">An invitation</p>
                 <h2>Share your planner with {proName}?</h2>
-                <p className="muted">They’ll be able to see and help with everything in your planner. Nobody else can. You can remove them any time in Settings &amp; sharing.</p>
+                <p className="muted">{freeFrom && planners.length === 0
+                  ? 'Your planner is free because they invited you. They’ll be able to see and help with everything in it, and they stay on as your wedding planner.'
+                  : 'They’ll be able to see and help with everything in your planner. Nobody else can. You can remove them any time in Settings & sharing.'}</p>
                 {planners.length > 0 ? (
                   <div className="row-btns">
                     {planners.map((p) => {
@@ -86,7 +95,7 @@ export default function Home({ user, joinCode, proCode, isStudio, access, note }
                     })}
                     <button type="button" className="link-btn" onClick={doneWithInvite}>No thanks</button>
                   </div>
-                ) : <p>Start your planner below and it will be shared with them.</p>}
+                ) : <p>Start your planner below{freeFrom ? ', free,' : ''} and it will be shared with them.</p>}
               </section>
             )}
             {planners.length > 0 && (

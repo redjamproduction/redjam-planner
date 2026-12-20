@@ -11,7 +11,8 @@ rules_version = '2';
 // planner set the couple's planner up as a draft and the couple claimed it.
 // Couples can remove a planner they invited themselves at any time. A planner
 // who set the couple's planner up (setupBy) paid for it, so the couple cannot
-// remove them; only the studio can, and the planner can still leave.
+// remove them; only the studio can, and the planner can still leave. The same
+// goes for a couple who started free from a planner's invite link.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -77,6 +78,13 @@ service cloud.firestore {
       // The wedding planner who set this planner up for the couple ('' if the
       // couple started it themselves). The couple cannot remove them.
       function setupBy() { return resource.data.get('setupBy', ''); }
+      function proInviteFree(proUid) {
+        return request.resource.data.proUids == [proUid]
+          && request.resource.data.setupBy == proUid
+          && proUid != request.auth.uid
+          && get(/databases/$(database)/documents/access/$(proUid)).data.active == true
+          && get(/databases/$(database)/documents/access/$(proUid)).data.plan == 'planner';
+      }
       function keepsSetupPro() {
         return request.resource.data.get('setupBy', '') == setupBy()
           && (!(setupBy() in oldPros()) || setupBy() in newPros());
@@ -97,6 +105,14 @@ service cloud.firestore {
           && request.resource.data.get('proUids', []).size() == 0
           && request.resource.data.get('setupBy', '') == ''
           && request.resource.data.get('draft', false) == false)
+        ||
+        // A couple starts their planner free from a wedding planner's invite
+        // link (#/pro/CODE). That planner is paying (active planner plan), so
+        // they are linked from the start and the couple cannot remove them.
+        (request.resource.data.members == [request.auth.uid]
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.get('draft', false) == false
+          && proInviteFree(get(/databases/$(database)/documents/proInvites/$(request.resource.data.lastProCode)).data.proUid))
         ||
         // A wedding planner sets one up for a couple, to be claimed later.
         (isPlannerAccount() && hasPlannerAccess()

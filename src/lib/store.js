@@ -129,12 +129,19 @@ export async function findPlannersByEmail(email) {
   return asRows(await getDocs(query(collection(db, 'planners'), where('memberEmails', 'array-contains-any', [...new Set([email.trim(), email.trim().toLowerCase()])]), limit(STUDIO_PAGE))));
 }
 
-export async function createPlanner({ nameA, nameB, weddingDate, location }) {
+// freeFrom: a wedding planner's invite (#/pro/CODE). Couples who come in
+// through it start free; that planner is linked from the start and stays on
+// (setupBy), because the planner pays for it.
+export async function createPlanner({ nameA, nameB, weddingDate, location }, freeFrom = null) {
   const u = auth.currentUser;
   const ref = doc(collection(db, 'planners'));
   const code = newCode();
   await setDoc(ref, {
     ownerUid: u.uid, members: [u.uid], memberEmails: [u.email || ''],
+    ...(freeFrom ? {
+      proUids: [freeFrom.proUid], setupBy: freeFrom.proUid, lastProCode: freeFrom.code,
+      pros: { [freeFrom.proUid]: { name: freeFrom.name || '', business: freeFrom.business || '' } },
+    } : {}),
     nameA, nameB, weddingDate: weddingDate || '', location: location || '',
     dateSetAt: weddingDate ? new Date().toISOString().slice(0, 10) : '',
     joinCode: code, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), data: {}, photos: {}, photosMoved: true,
