@@ -59,7 +59,10 @@ export default function App() {
     (async () => {
       try {
         const inv = await readAccessInvite(pendingAccess);
-        if (inv && isActive(access) && (access.plan === 'planner' || inv.plan === 'couple')) {
+        if (inv && isActive(access) && access.code === inv.code) {
+          // Already used just now: the page can show again before it leaves #/access/CODE.
+          setAccessMsg(inv.plan === 'planner' ? 'You’re in! Your wedding planner account is ready.' : 'You’re in! Start your planner below.');
+        } else if (inv && isActive(access) && (access.plan === 'planner' || inv.plan === 'couple')) {
           setAccessMsg('You already have access, so that link was not needed. Welcome back!');
         } else {
           await redeemAccessInvite(pendingAccess);
