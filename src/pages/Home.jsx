@@ -4,7 +4,8 @@ import { auth } from '../lib/firebase.js';
 import { createPlanner, joinPlanner, linkPro, listMyPlanners, readProInvite, MAX_PROS } from '../lib/store.js';
 import { Logo } from '../components/Logo.jsx';
 import { go } from '../lib/route.js';
-import { isActive } from '../lib/access.js';
+import { isActive, isTrialOver } from '../lib/access.js';
+import { TrialEnded } from '../components/Trial.jsx';
 import { BuyBox } from '../components/BuyBox.jsx';
 
 export default function Home({ user, joinCode, proCode, isStudio, access, note }) {
@@ -38,6 +39,7 @@ export default function Home({ user, joinCode, proCode, isStudio, access, note }
 
   const freeFrom = !ownAccess && proInvite ? proInvite : null;
   const canCreate = ownAccess || !!freeFrom;
+  const trialOver = !canCreate && isTrialOver(access);
   const proName = proInvite ? (proInvite.business ? `${proInvite.name} (${proInvite.business})` : proInvite.name || 'your wedding planner') : '';
   const doneWithInvite = () => { sessionStorage.removeItem('proCode'); setProInvite(null); };
   const share = async (p) => {
@@ -110,12 +112,12 @@ export default function Home({ user, joinCode, proCode, isStudio, access, note }
             )}
             <section className="block onboard">
               <p className="eyebrow">{planners.length ? 'Another wedding?' : 'Welcome'}</p>
-              <h2>{mode === 'join' ? 'Join your partner’s planner' : canCreate ? 'Let’s start your planner' : 'Choose your plan'}</h2>
+              <h2>{mode === 'join' ? 'Join your partner’s planner' : canCreate || trialOver ? 'Let’s start your planner' : 'Choose your plan'}</h2>
               <div className="seg">
                 <button type="button" className={mode === 'create' ? 'on' : ''} onClick={() => setMode('create')}>Start a new planner</button>
                 <button type="button" className={mode === 'join' ? 'on' : ''} onClick={() => setMode('join')}>I have an invite code</button>
               </div>
-              {mode === 'create' && !canCreate ? (
+              {mode === 'create' && trialOver ? <TrialEnded page={false} /> : mode === 'create' && !canCreate ? (
                 <BuyBox intro="Starting a planner is part of a plan. Joining your partner’s planner is always free: choose “I have an invite code”." />
               ) : mode === 'create' ? (
                 <form onSubmit={create} className="form-grid">

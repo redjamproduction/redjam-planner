@@ -4,6 +4,7 @@ import { auth } from '../lib/firebase.js';
 import { findPlannersByEmail, listPlannersPage } from '../lib/store.js';
 import { Logo } from '../components/Logo.jsx';
 import { CoupleTable } from '../components/CoupleTable.jsx';
+import { unlockTrial } from '../lib/access.js';
 import StudioAccess from './StudioAccess.jsx';
 
 // Studio view for Rezia & Jamal: couples at a glance, a page at a time
@@ -25,6 +26,14 @@ export default function Studio({ tab = '' }) {
       .catch(fail).finally(() => setBusy(false));
   };
   useEffect(() => { if (tab !== 'access') load(); }, [tab, past]); // eslint-disable-line react-hooks/exhaustive-deps
+  const booked = async (p) => {
+    setErr('');
+    try {
+      await unlockTrial(p.ownerUid);
+      const open = (l) => l && l.map((x) => (x.ownerUid === p.ownerUid ? { ...x, trialEndsAt: null } : x));
+      setList(open); setFound(open);
+    } catch (e) { fail(e); }
+  };
   const byEmail = (e) => {
     e.preventDefault();
     if (!q.includes('@')) return;
@@ -58,7 +67,7 @@ export default function Studio({ tab = '' }) {
         </div>
         {err && <p className="error">{err}</p>}
         {!list && !err && <p className="muted">Loading…</p>}
-        {list && <CoupleTable list={rows} showPros empty={found ? 'No couple with that email.' : 'No couples here.'} />}
+        {list && <CoupleTable list={rows} showPros onBooked={booked} empty={found ? 'No couple with that email.' : 'No couples here.'} />}
         {list && !found && next && <p><button type="button" className="link-btn" disabled={busy} onClick={() => load(true)}>{busy ? 'Loading…' : 'Load more'}</button></p>}
         {list && !found && q && !q.includes('@') && next && <p className="muted small">Searching the couples loaded so far. Load more, or search by full email.</p>}
         </>)}

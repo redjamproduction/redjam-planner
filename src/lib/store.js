@@ -5,6 +5,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from './firebase.js';
 import { PAYMENTS_URL } from '../firebase-config.js';
+import { trialEnd } from './access.js';
 
 // ── Free-plan budget ─────────────────────────────────────────────
 // One document per couple. Edits are batched: we wait until typing pauses
@@ -136,7 +137,10 @@ export async function createPlanner({ nameA, nameB, weddingDate, location }, fre
   const u = auth.currentUser;
   const ref = doc(collection(db, 'planners'));
   const code = newCode();
+  // On a trial, the planner carries the trial's end time (the rules check it).
+  const trialEndsAt = freeFrom ? null : trialEnd((await getDoc(doc(db, 'access', u.uid))).data());
   await setDoc(ref, {
+    ...(trialEndsAt ? { trialEndsAt } : {}),
     ownerUid: u.uid, members: [u.uid], memberEmails: [u.email || ''],
     ...(freeFrom ? {
       proUids: [freeFrom.proUid], setupBy: freeFrom.proUid, lastProCode: freeFrom.code,

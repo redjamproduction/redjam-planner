@@ -43,8 +43,14 @@ service cloud.firestore {
     // Opening, editing, joining a partner and claiming a planner set up by a
     // wedding planner never need it, so nobody already planning is locked out.
     function accessDoc() { return /databases/$(database)/documents/access/$(request.auth.uid); }
+    // A trial (for a lead who has not booked) has trialDays and runs from when
+    // the link was used ('at', the server's clock). The studio takes trialDays
+    // off once they book.
+    function onTrial(a) { return a.get('trialDays', 0) > 0; }
+    function trialEnd(a) { return a.at + duration.value(a.trialDays, 'd'); }
     function hasAccess() {
-      return isAdmin() || (signedIn() && exists(accessDoc()) && get(accessDoc()).data.active == true);
+      return isAdmin() || (signedIn() && exists(accessDoc()) && get(accessDoc()).data.active == true
+        && (!onTrial(get(accessDoc()).data) || request.time < trialEnd(get(accessDoc()).data)));
     }
     // The payment service (payments/, a Cloudflare Worker) signs in as its own
     // Firebase account to record purchases and switch access on or off.
@@ -85,6 +91,24 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/access/$(proUid)).data.active == true
           && get(/databases/$(database)/documents/access/$(proUid)).data.plan == 'planner';
       }
+      // A planner started on a trial carries its end time (trialEndsAt). After
+      // it, nobody but the studio can change anything. Everyone on it can still
+      // read it, so the app can show whose trial ended; nothing is deleted.
+      function trialEndsAt() { return resource.data.get('trialEndsAt', null); }
+      function locked() { return trialEndsAt() != null && trialEndsAt() <= request.time; }
+      // Starting a planner on a trial must carry the trial's end time.
+      function carriesTrial() {
+        return isAdmin() || !onTrial(get(accessDoc()).data)
+          || (request.resource.data.get('trialEndsAt', null) is timestamp
+            && request.resource.data.trialEndsAt <= trialEnd(get(accessDoc()).data));
+      }
+      // The owner now has full access (the studio sent them a normal link):
+      // they may take the time limit off, and nothing else at the same time.
+      function liftsTrial() {
+        return changed().hasOnly(['trialEndsAt']) && request.resource.data.trialEndsAt == null
+          && resource.data.ownerUid == request.auth.uid
+          && hasAccess() && !onTrial(get(accessDoc()).data);
+      }
       function keepsSetupPro() {
         return request.resource.data.get('setupBy', '') == setupBy()
           && (!(setupBy() in oldPros()) || setupBy() in newPros());
@@ -99,7 +123,7 @@ service cloud.firestore {
 
       allow create: if signedIn() && (
         // A couple starts their own planner (unchanged).
-        (hasAccess()
+        (hasAccess() && carriesTrial()
           && request.resource.data.members == [request.auth.uid]
           && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.get('proUids', []).size() == 0
@@ -124,12 +148,13 @@ service cloud.firestore {
           && request.resource.data.setupBy == request.auth.uid)
       );
 
-      allow update: if
+      allow update: if (isAdmin() || !locked() || liftsTrial()) && (
         // Members and the studio can edit everything except ownership.
         // They can remove linked planners but not add them (that needs an invite).
         // Couples cannot remove the planner who set them up; the studio can.
         ((isMember() || isAdmin())
           && (isAdmin() || keepsSetupPro())
+          && (isAdmin() || request.resource.data.get('trialEndsAt', null) == trialEndsAt() || liftsTrial())
           && request.resource.data.ownerUid == resource.data.ownerUid
           && request.resource.data.get('draft', false) == resource.data.get('draft', false)
           && request.resource.data.members.size() <= 4
@@ -139,7 +164,7 @@ service cloud.firestore {
         // A linked wedding planner can edit the couple's plans, but not who has
         // access. They can take themselves off the list.
         (isPro()
-          && !changed().hasAny(['members', 'memberEmails', 'ownerUid', 'draft', 'joinCode', 'lastJoinCode', 'lastProCode', 'setupBy'])
+          && !changed().hasAny(['members', 'memberEmails', 'ownerUid', 'draft', 'joinCode', 'lastJoinCode', 'lastProCode', 'setupBy', 'trialEndsAt'])
           && (newPros() == oldPros() || newPros() == oldPros().removeAll([request.auth.uid])))
         ||
         // A partner joining with an invite code may only add themselves.
@@ -167,7 +192,7 @@ service cloud.firestore {
           && changed().hasOnly(['proUids', 'pros', 'lastProCode'])
           && newPros() == oldPros().concat([get(/databases/$(database)/documents/proInvites/$(request.resource.data.lastProCode)).data.proUid])
           && !(get(/databases/$(database)/documents/proInvites/$(request.resource.data.lastProCode)).data.proUid in oldPros())
-          && newPros().size() <= 3);
+          && newPros().size() <= 3));
 
       allow delete: if isAdmin()
         || (signedIn() && resource.data.ownerUid == request.auth.uid)
@@ -230,10 +255,12 @@ service cloud.firestore {
       function redeeming() {
         let d = request.resource.data;
         return signedIn() && request.auth.uid == uid
-          && d.keys().hasOnly(['active', 'plan', 'source', 'code', 'label', 'at', 'email'])
+          && d.keys().hasOnly(['active', 'plan', 'source', 'code', 'label', 'at', 'email', 'trialDays'])
           && d.active == true && d.source == 'invite'
           && d.code is string && exists(inviteRef(d.code)) && inviteOpen(d.code)
           && d.plan == get(inviteRef(d.code)).data.plan
+          && d.get('trialDays', 0) == get(inviteRef(d.code)).data.get('trialDays', 0)
+          && (d.get('trialDays', 0) == 0 || d.at == request.time)
           && getAfter(inviteRef(d.code)).data.uses == get(inviteRef(d.code)).data.uses + 1
           && existsAfter(usedRef(d.code));
       }
@@ -241,9 +268,12 @@ service cloud.firestore {
       allow list: if isAdmin() || isPaymentsBot();
       allow create: if isAdmin() || isPaymentsBot() || redeeming();
       // Someone whose access ended, or a couple moving up to a planner plan,
-      // can use a new link. Nobody can switch their own access back on otherwise.
+      // can use a new link, and so can a lead on a trial who has now booked.
+      // Nobody can switch their own access back on otherwise, and a trial link
+      // only works for someone who never had access (so trials can't be chained).
       allow update: if isAdmin() || isPaymentsBot()
-        || (redeeming() && (resource.data.active != true
+        || (redeeming() && !onTrial(request.resource.data) && (resource.data.active != true
+              || onTrial(resource.data)
               || (resource.data.plan != 'planner' && request.resource.data.plan == 'planner')));
       allow delete: if isAdmin();
     }
