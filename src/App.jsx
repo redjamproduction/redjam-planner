@@ -4,7 +4,7 @@ import { auth, isConfigured } from './lib/firebase.js';
 import { go, useRoute } from './lib/route.js';
 import { STUDIO_EMAILS } from './firebase-config.js';
 import { createPlannerProfile, loadProfile } from './lib/store.js';
-import { isActive, isPlannerPlan, readAccessInvite, redeemAccessInvite, watchAccess } from './lib/access.js';
+import { isActive, isPlannerPlan, isTrialOver, onTrial, readAccessInvite, redeemAccessInvite, watchAccess } from './lib/access.js';
 import AuthPage from './pages/Auth.jsx';
 import Sales from './pages/Sales.jsx';
 import Policies, { POLICY_ROUTES } from './pages/Policies.jsx';
@@ -59,11 +59,17 @@ export default function App() {
     (async () => {
       try {
         const inv = await readAccessInvite(pendingAccess);
-        if (inv && isActive(access) && (access.plan === 'planner' || inv.plan === 'couple')) {
+        const started = inv?.trialDays ? `You’re in! Your ${inv.trialDays}-day trial starts now. Start your planner below.` : inv?.plan === 'planner' ? 'You’re in! Your wedding planner account is ready.' : 'You’re in! Start your planner below.';
+        if (inv && isTrialOver(access) && access.code === inv.code) {
+          // Came back through the trial link after it ended: the page says so.
+        } else if (inv && isActive(access) && access.code === inv.code) {
+          // Already used just now: the page can show again before it leaves #/access/CODE.
+          setAccessMsg(started);
+        } else if (inv && isActive(access) && (access.plan === 'planner' || inv.plan === 'couple') && (inv.trialDays || !onTrial(access))) {
           setAccessMsg('You already have access, so that link was not needed. Welcome back!');
         } else {
           await redeemAccessInvite(pendingAccess);
-          setAccessMsg(inv?.plan === 'planner' ? 'You’re in! Your wedding planner account is ready.' : 'You’re in! Start your planner below.');
+          setAccessMsg(onTrial(access) ? 'You’re in! Your planner has no time limit now.' : started);
         }
       } catch (e) { setAccessMsg(e.message); }
       if (route[0] === 'access') go('/', true);

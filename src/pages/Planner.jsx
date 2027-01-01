@@ -10,6 +10,7 @@ import { auth } from '../lib/firebase.js';
 import { deletePlanner, inviteLink, unlinkPro, usePlanner } from '../lib/store.js';
 import { SECTIONS, SECTION_PRESETS, CUSTOM_PART_TYPES, blockId, blockTitle, hiddenOf, isBlockHidden, makeCustomPart, newSectionId, sectionsOf, storeOf, visibleSections } from '../sections.js';
 import { Logo } from '../components/Logo.jsx';
+import { TrialBanner, TrialEnded, useTrialOver } from '../components/Trial.jsx';
 import { planTimeline } from '../lib/timeline.js';
 import { seedChecklist, ChecklistBlock, CompareBlock, FieldsBlock, ListBlock, NotesBlock, PaletteBlock } from '../components/blocks.jsx';
 import { GuestsBlock, guestStats } from '../components/Guests.jsx';
@@ -72,6 +73,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
     if (mile) celebrateBig(mile === 1 ? 'Your planner is complete!' : `${Math.round(mile * 100)}% of your planner done`, mile === 1 ? 'Every section finished. Now enjoy the day.' : 'Look how far you’ve come.');
     else if (done) celebrateBig(`${done.title}: complete`, 'One more part of your day, all planned.');
   }, [planner]);
+  const trialOver = useTrialOver(planner?.trialEndsAt);
   const [navOpen, setNavOpen] = useState(false);
   const t = useCallback((s) => (typeof s === 'string' && planner ? s.replace(/\{A\}/g, planner.nameA || 'Partner 1').replace(/\{B\}/g, planner.nameB || 'Partner 2') : s), [planner]);
   const timeline = useMemo(() => planTimeline(planner), [planner?.weddingDate, planner?.dateSetAt, planner?.createdAt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -90,6 +92,8 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
     );
   }
   if (!planner) return <div className="center-page"><Logo /><p className="muted">Opening your planner…</p></div>;
+  // A lead's trial ran out: locked (the rules refuse edits too) until the studio unlocks it.
+  if (trialOver && !isStudio) return <TrialEnded names={`${planner.nameA} & ${planner.nameB}`} />;
 
   const data = planner.data || {};
   dataRef.current = data;
@@ -157,6 +161,7 @@ export default function Planner({ pid, sectionId = 'home', user, isStudio }) {
           <button type="button" className="link-btn print-btn" onClick={() => window.print()}>Print</button>
         </header>
 
+        {planner.trialEndsAt && !isStudio && <TrialBanner endsAt={planner.trialEndsAt} />}
         {planner.draft && <DraftBanner planner={planner} pid={pid} />}
         {sectionId === 'home' && <Dashboard planner={planner} pid={pid} t={t} timeline={timeline} />}
         {sectionId === 'board' && <Board planner={planner} pid={pid} update={update} t={t} timeline={timeline} progressOf={(s) => sectionProgress(s, data)} />}

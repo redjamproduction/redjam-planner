@@ -45,6 +45,10 @@ Cloud Storage now needs the paid Blaze plan, so photos are stored as small Fires
   planner's invite never need it. The rules enforce this (`npm run test:rules`).
 - **Studio → Access & links** (`#/studio/access`): make links (couple or wedding planner, number of uses,
   expiry, switch off), see who has access and why, payments, and "Existing users keep access".
+- **Trials for leads**: a link that gives "Couple trial" opens the planner for 3 days (editable), counted
+  from when the lead uses it. Partners they invite share the same trial. When it ends the planner locks
+  (`trialEndsAt`, enforced by the rules) with everything saved. **Booked: unlock** (on the Couples page or
+  under People with access) takes the limit off the same login and planner; a normal free-access link does too.
 - Payment service (`payments/`, Cloudflare Worker): `POST /checkout` (opens Stripe Checkout for the
   signed-in person) and `POST /webhook` (Stripe confirms payments, full refunds and cancelled yearly plans).
   It signs in to Firebase as its own account (`payments-service@…`), whose uid is the only one

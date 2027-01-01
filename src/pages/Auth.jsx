@@ -77,6 +77,8 @@ export default function AuthPage({ invited = '', code = '', startMode = '', plan
         <p className="lede">
           {invited === 'access' && gift?.problem && mode !== 'reset'
             ? gift.problem
+            : invited === 'access' && gift?.inv?.trialDays && mode !== 'reset'
+            ? `You’ve been given ${gift.inv.trialDays} ${gift.inv.trialDays === 1 ? 'day' : 'days'} to try the planner. Your time starts when you create your account.`
             : invited === 'access' && gift && mode !== 'reset'
             ? `You’ve been given free access${giftPlanner ? ' as a wedding planner' : ''}. Create your account (or sign in) and you’re in.`
             : invited === 'pro' && mode !== 'reset'

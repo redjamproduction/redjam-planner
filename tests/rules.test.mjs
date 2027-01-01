@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, deleteField, setLogLevel, writeBatch, increment, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, deleteField, setLogLevel, writeBatch, increment, serverTimestamp, Timestamp } from 'firebase/firestore';
 setLogLevel('silent');
 
 const env = await initializeTestEnvironment({
@@ -335,6 +335,71 @@ await test('payment service account: writes access and purchases, nothing else',
 await test('anyone can read a link by its code (to show what it gives)', async () => {
   await accessLink();
   await assertSucceeds(getDoc(doc(anon(), 'accessInvites/FREE1')));
+});
+
+console.log('Trials for leads');
+const DAY = 86400000;
+const ago = (days) => Timestamp.fromMillis(Date.now() - days * DAY);
+const trialLink = (extra = {}) => accessLink({ maxUses: 5, trialDays: 3, ...extra });
+const startTrial = (uid, over = {}) => redeem(uid, 'FREE1', 'couple', { trialDays: 3, at: serverTimestamp(), ...over });
+// A lead (and their partner) whose trial started `days` ago.
+const seedTrial = (days) => seed(async (db) => {
+  await setDoc(doc(db, 'access/lead'), { active: true, plan: 'couple', source: 'invite', code: 'OLD', trialDays: 3, at: ago(days) });
+  await setDoc(doc(db, 'planners/t1'), couple('lead', { members: ['lead', 'mate'], trialEndsAt: ago(days - 3), data: { notes: 'ours' } }));
+  await setDoc(doc(db, 'invites/CODE1'), { plannerId: 't1' });
+});
+await test('trial link: starts on the server clock, and the planner must carry its end', async () => {
+  await trialLink();
+  await assertFails(redeem('lead')); // leaving the trial out
+  await assertFails(startTrial('lead', { trialDays: 30 }));
+  await assertFails(startTrial('lead', { at: Timestamp.fromMillis(Date.now() + 30 * DAY) }));
+  await assertSucceeds(startTrial('lead'));
+  const db = as('lead');
+  const at = (await getDoc(doc(db, 'access/lead'))).data().at;
+  const end = new Timestamp(at.seconds + 3 * 86400, at.nanoseconds);
+  await assertFails(setDoc(doc(db, 'planners/t1'), couple('lead')));
+  await assertFails(setDoc(doc(db, 'planners/t1'), couple('lead', { trialEndsAt: new Timestamp(end.seconds + 60, 0) })));
+  await assertSucceeds(setDoc(doc(db, 'planners/t1'), couple('lead', { trialEndsAt: end })));
+});
+await test('during a trial: both partners edit, nobody can extend it or start another', async () => {
+  await seedTrial(1);
+  await trialLink();
+  await assertSucceeds(updateDoc(doc(as('lead'), 'planners/t1'), { 'data.x': 1 }));
+  await assertSucceeds(updateDoc(doc(as('mate'), 'planners/t1'), { 'data.x': 2 }));
+  for (const v of [null, deleteField(), ago(-90)]) await assertFails(updateDoc(doc(as('lead'), 'planners/t1'), { trialEndsAt: v }));
+  await assertFails(updateDoc(doc(as('lead'), 'access/lead'), { trialDays: 90 }));
+  await assertFails(startTrial('lead'));
+});
+await test('after a trial: locked for everyone but the studio, nothing lost', async () => {
+  await seedTrial(4);
+  await trialLink();
+  await seed((db) => updateDoc(doc(db, 'planners/t1'), { proUids: ['pro'] }));
+  for (const who of ['lead', 'mate', 'pro']) await assertFails(updateDoc(doc(as(who), 'planners/t1'), { 'data.x': 1 }));
+  await assertFails(updateDoc(doc(as('lead'), 'planners/t1'), { trialEndsAt: null }));
+  await assertFails(updateDoc(doc(as('new'), 'planners/t1'), { members: arrayUnion('new'), memberEmails: arrayUnion('new@x.com'), lastJoinCode: 'CODE1' }));
+  await assertFails(setDoc(doc(as('lead'), 'planners/t2'), couple('lead', { trialEndsAt: ago(1) })));
+  await assertFails(startTrial('lead'));
+  const p = await assertSucceeds(getDoc(doc(as('lead'), 'planners/t1')));
+  assert.equal(p.data().data.notes, 'ours');
+  await assertSucceeds(updateDoc(doc(studio(), 'planners/t1'), { 'data.x': 1 }));
+});
+await test('booked: the studio unlocks the same login and planner for good', async () => {
+  await seedTrial(4);
+  const db = studio();
+  await assertSucceeds(updateDoc(doc(db, 'access/lead'), { active: true, trialDays: deleteField() }));
+  const own = await assertSucceeds(getDocs(query(collection(db, 'planners'), where('ownerUid', '==', 'lead'))));
+  await assertSucceeds(updateDoc(own.docs[0].ref, { trialEndsAt: null }));
+  await assertSucceeds(updateDoc(doc(as('lead'), 'planners/t1'), { 'data.x': 1 }));
+  await assertSucceeds(updateDoc(doc(as('mate'), 'planners/t1'), { 'data.x': 2 }));
+  await assertSucceeds(setDoc(doc(as('lead'), 'planners/t2'), couple('lead')));
+});
+await test('booked: a normal free-access link lifts the trial too', async () => {
+  await seedTrial(4);
+  await accessLink();
+  await assertSucceeds(redeem('lead'));
+  await assertFails(updateDoc(doc(as('mate'), 'planners/t1'), { trialEndsAt: null }));
+  await assertSucceeds(updateDoc(doc(as('lead'), 'planners/t1'), { trialEndsAt: null }));
+  await assertSucceeds(updateDoc(doc(as('mate'), 'planners/t1'), { 'data.x': 2 }));
 });
 
 await env.cleanup();

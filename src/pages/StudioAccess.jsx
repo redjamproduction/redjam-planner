@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import {
   accessLink, createAccessInvite, findAccessByEmail, grandfatherExisting, listAccess, lockSetupPlanners, listAccessInvites, listPurchases, listRedeemed,
-  setAccessActive, setAccessPlan, setInviteActive,
+  isTrialOver, onTrial, setAccessActive, setAccessPlan, setInviteActive, trialEnd, unlockTrial,
 } from '../lib/access.js';
 
 // Studio → Access & links: free-access links for clients, planners and
@@ -39,7 +39,7 @@ export default function StudioAccess() {
 }
 
 function NewLink({ onMade }) {
-  const [form, setForm] = useState({ plan: 'couple', label: '', maxUses: 1, days: 30 });
+  const [form, setForm] = useState({ plan: 'couple', label: '', maxUses: 1, days: 30, trialDays: 3 });
   const [made, setMade] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -55,11 +55,15 @@ function NewLink({ onMade }) {
       <p className="muted">For your clients, wedding planners you work with, and testers. Whoever opens it creates an account (or signs in) and gets access without paying.</p>
       <form onSubmit={make} className="form-grid">
         <label className="fld"><span className="lbl">Gives</span>
-          <select className="in" {...f('plan')}><option value="couple">Couple access</option><option value="planner">Wedding planner account</option></select>
+          <select className="in" {...f('plan')}><option value="couple">Couple access</option><option value="trial">Couple trial (for a lead)</option><option value="planner">Wedding planner account</option></select>
         </label>
         <label className="fld"><span className="lbl">Who it’s for (only you see this)</span><input className="in" placeholder="e.g. Sam & Alex, June wedding" {...f('label')} /></label>
         <label className="fld"><span className="lbl">How many people can use it</span><input className="in" type="number" min="1" max="1000" {...f('maxUses')} /></label>
         <label className="fld"><span className="lbl">Expires after (days, 0 = never)</span><input className="in" type="number" min="0" max="3650" {...f('days')} /></label>
+        {form.plan === 'trial' && (
+          <label className="fld"><span className="lbl">Trial length (days)</span><input className="in" type="number" min="1" max="365" {...f('trialDays')} /></label>
+        )}
+        {form.plan === 'trial' && <p className="muted small wide">The trial starts when they use the link. When it ends their planner locks with everything saved. Once they book, press “Booked: unlock” under People with access or on the Couples page.</p>}
         <div className="wide"><button className="btn" type="submit" disabled={busy}>Make link</button></div>
       </form>
       {made && (
@@ -90,7 +94,7 @@ function Links({ links, reload }) {
                 <Fragment key={l.code}>
                   <tr>
                     <td>{l.label || <span className="muted">(no label)</span>}</td>
-                    <td>{PLAN[l.plan]}</td>
+                    <td>{PLAN[l.plan]}{l.trialDays ? ` · ${l.trialDays}-day trial` : ''}</td>
                     <td><button type="button" className="link-btn" onClick={() => show(l.code)}>{l.uses} of {l.maxUses}</button></td>
                     <td>{l.expiresAt ? day(l.expiresAt) : 'Never'}</td>
                     <td>{status(l)}</td>
@@ -120,12 +124,17 @@ function People({ people, reload, more }) {
   const [found, setFound] = useState(null);
   const find = (e) => { e.preventDefault(); if (q.includes('@')) findAccessByEmail(q).then(setFound); };
   const rows = found || (people?.rows || []).filter((p) => !q || q.includes('@') || `${p.email} ${p.label || ''}`.toLowerCase().includes(q.toLowerCase()));
-  const act = async (fn) => { await fn(); reload(); };
+  const [err, setErr] = useState('');
+  const act = async (fn) => {
+    setErr('');
+    try { await fn(); if (found) setFound(await findAccessByEmail(q)); reload(); } catch (e) { setErr(`Could not do that: ${e.message}`); }
+  };
   return (
     <section className="block">
       <h2>People with access</h2>
       <p className="muted">Switching someone off only stops them starting something new. Planners they already have keep working.</p>
       <form className="toolbar" onSubmit={find}><input className="in" type="search" placeholder="Search, or a full email + Enter" value={q} onChange={(e) => { setQ(e.target.value); setFound(null); }} /></form>
+      {err && <p className="error">{err}</p>}
       {!people ? <p className="muted">Loading…</p> : (
         <div className="table-wrap">
           <table className="grid studio">
@@ -137,10 +146,10 @@ function People({ people, reload, more }) {
                   <td>{PLAN[p.plan] || p.plan}</td>
                   <td>{SOURCE[p.source] || p.source}{p.label ? ` · ${p.label}` : ''}{p.refunded ? ' · refunded' : ''}</td>
                   <td>{day(p.at)}</td>
-                  <td>{p.active ? 'Active' : 'Off'}</td>
+                  <td>{!p.active ? 'Off' : isTrialOver(p) ? 'Trial ended' : onTrial(p) ? `Trial until ${day(trialEnd(p))}` : 'Active'}</td>
                   <td className="row-btns">
                     <button type="button" className={`link-btn${p.active ? ' danger' : ''}`} onClick={() => act(() => setAccessActive(p.uid, !p.active))}>{p.active ? 'Switch off' : 'Switch on'}</button>
-                    <button type="button" className="link-btn" onClick={() => act(() => setAccessPlan(p.uid, p.plan === 'planner' ? 'couple' : 'planner'))}>Make {p.plan === 'planner' ? 'couple' : 'planner'}</button>
+                    {onTrial(p) ? <button type="button" className="link-btn" onClick={() => act(() => unlockTrial(p.uid))}>Booked: unlock</button> : <button type="button" className="link-btn" onClick={() => act(() => setAccessPlan(p.uid, p.plan === 'planner' ? 'couple' : 'planner'))}>Make {p.plan === 'planner' ? 'couple' : 'planner'}</button>}
                   </td>
                 </tr>
               ))}
